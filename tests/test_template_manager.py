@@ -684,6 +684,85 @@ class AppModeInputFormatTests(unittest.TestCase):
             "fog",
         )
 
+    def test_named_widget_values_are_read_and_written(self) -> None:
+        """ComfyUI 1.61+ restores from widgets_values_named.
+
+        Injection must update the named copy too, otherwise reopened workflows
+        show the template's stale default values.
+        """
+        workflow = self._new_format_workflow()
+        node_defs = self._node_defs()
+        subgraph = workflow["definitions"]["subgraphs"][0]
+        instance = workflow["nodes"][2]
+        instance["widgets_values_named"] = {
+            "text": "negative-old",
+            "text_1": "prompt-old",
+        }
+        for node in subgraph["nodes"]:
+            node["widgets_values_named"] = {"text": f"internal-{node['id']}-old"}
+        workflow["nodes"][0]["widgets_values_named"] = {
+            "steps": 20,
+            "cfg": 8.0,
+        }
+        workflow["nodes"][1]["widgets_values_named"] = {
+            "width": 1024,
+            "height": 1024,
+        }
+
+        inputs = tm._extract_inputs(workflow, node_defs)
+        self.assertEqual(inputs["prompt"]["default"], "prompt-old")
+        self.assertEqual(inputs["negative_prompt"]["default"], "negative-old")
+        self.assertEqual(inputs["width"]["default"], 1024)
+
+        params = {
+            "width": 768,
+            "cfg": 6.5,
+            "prompt": "a lighthouse",
+            "negative_prompt": "fog",
+        }
+        injected = tm._inject_widget_values_into_workflow(
+            workflow, inputs, params, node_defs
+        )
+
+        injected_instance = tm._find_node_by_api_key(injected, "11")
+        self.assertEqual(injected_instance["widgets_values"], ["fog", "a lighthouse"])
+        self.assertEqual(
+            injected_instance["widgets_values_named"],
+            {"text": "fog", "text_1": "a lighthouse"},
+        )
+
+        prompt_node = tm._find_node_by_api_key(injected, "11:2")
+        negative_node = tm._find_node_by_api_key(injected, "11:3")
+        self.assertEqual(prompt_node["widgets_values"], ["a lighthouse"])
+        self.assertEqual(prompt_node["widgets_values_named"], {"text": "a lighthouse"})
+        self.assertEqual(negative_node["widgets_values"], ["fog"])
+        self.assertEqual(negative_node["widgets_values_named"], {"text": "fog"})
+
+        width_node = tm._find_node_by_api_key(injected, "6")
+        cfg_node = tm._find_node_by_api_key(injected, "5")
+        self.assertEqual(
+            width_node["widgets_values_named"],
+            {"width": 768, "height": 1024},
+        )
+        self.assertEqual(
+            cfg_node["widgets_values_named"],
+            {"steps": 20, "cfg": 6.5},
+        )
+
+    def test_named_default_is_preferred_over_positional(self) -> None:
+        workflow = self._new_format_workflow()
+        node = workflow["nodes"][1]
+        node["widgets_values"] = [640, 480]
+        node["widgets_values_named"] = {"width": 800, "height": 600}
+
+        self.assertEqual(
+            tm._read_widget_default(node, "width", self._node_defs()),
+            800,
+        )
+        inputs = tm._extract_inputs(workflow, self._node_defs())
+        self.assertEqual(inputs["width"]["default"], 800)
+        self.assertEqual(inputs["height"]["default"], 600)
+
     def test_legacy_internal_node_id_still_resolves(self) -> None:
         workflow = self._new_format_workflow()
         workflow["extra"]["linearData"]["inputs"] = [["2", "text"]]

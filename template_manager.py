@@ -986,7 +986,18 @@ def _widget_value_slots(node: dict, node_defs: dict) -> list[tuple[str, int]]:
 
 
 def _read_widget_default(node: dict, widget_name: str, node_defs: dict):
-    """Read the current widget value from a node's widgets_values by widget name."""
+    """Read a widget's current value, preferring the named copy.
+
+    ComfyUI 1.61+ serializes every node with both a positional
+    ``widgets_values`` list and a ``widgets_values_named`` mapping, and the
+    frontend restores from the named copy. Read it first so template refreshes
+    pick up the value the canvas actually shows, then fall back to the
+    positional slot for older workflows.
+    """
+    named_values = node.get("widgets_values_named")
+    if isinstance(named_values, dict) and widget_name in named_values:
+        return named_values[widget_name]
+
     widgets_values = node.get("widgets_values", [])
     for wname, idx in _widget_value_slots(node, node_defs):
         if wname == widget_name and idx < len(widgets_values):
@@ -1065,24 +1076,38 @@ def _write_widget_value(
     value,
     node_defs: dict,
 ) -> bool:
-    """Write one serialized widget value, including subgraph proxy widgets."""
+    """Write one serialized widget value, including subgraph proxy widgets.
+
+    ComfyUI 1.61+ stores each widget twice: positionally in ``widgets_values``
+    and by name in ``widgets_values_named``. The frontend restores from the
+    named copy, so both must be kept in sync — writing only the positional list
+    makes reopened workflows show stale default values.
+    """
+    wrote = False
+
     widgets_values = node.get("widgets_values")
-    if not isinstance(widgets_values, list):
-        return False
-
-    for current_name, index in _widget_value_slots(node, node_defs):
-        if current_name == widget_name and index < len(widgets_values):
+    if isinstance(widgets_values, list):
+        index = None
+        for current_name, slot in _widget_value_slots(node, node_defs):
+            if current_name == widget_name and slot < len(widgets_values):
+                index = slot
+                break
+        if index is None:
+            # Subgraph instance types are UUIDs and therefore absent from
+            # object_info. Their serialized inputs still identify promoted
+            # widgets in the same order as widgets_values, so use that order as
+            # the UI-graph fallback.
+            index = _widget_ui_slot(node, widget_name)
+        if index is not None:
             widgets_values[index] = value
-            return True
+            wrote = True
 
-    # Subgraph instance types are UUIDs and therefore absent from object_info.
-    # Their serialized inputs still identify promoted widgets in the same
-    # order as widgets_values, so use that order as the UI-graph fallback.
-    index = _widget_ui_slot(node, widget_name)
-    if index is not None:
-        widgets_values[index] = value
-        return True
-    return False
+    named_values = node.get("widgets_values_named")
+    if isinstance(named_values, dict) and widget_name in named_values:
+        named_values[widget_name] = value
+        wrote = True
+
+    return wrote
 
 
 def _inject_widget_values_into_workflow(
