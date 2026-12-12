@@ -312,6 +312,7 @@ result2 = run_template(
 - **Execution → Require Template Tokens**：要求执行前先调用 `get_template()` 获取令牌
 - **Execution → Template Token Max Uses / Lifetime**：设置令牌成功入队次数和有效小时数，任一先达到即失效
 - **Templates**：查看、刷新、启用、禁用、删除模板
+- **从工作流创建（Create from Workflow）**：搜索并勾选一个或多个工作流，也可以全选当前搜索结果。切换搜索条件不会清除已勾选项，只选一个时可预览输入和输出。手动创建不要求 `title` Markdown Note，也不会覆盖已有模板（包括已禁用的模板）。单项失败不影响后续创建；完成后显示创建、跳过和失败数量，以及失败原因，失败项保留勾选以便重试。
 - **Auto Extract Templates**：扫描工作流，为包含 `title` Markdown Note 且尚未存在模板的工作流创建模板
 - **Batch Refresh Templates**：从同名工作流重新提取输入、输出、标题和描述
 - **Export Templates**：导出当前模板 JSON 为 `mcp-templates.zip`

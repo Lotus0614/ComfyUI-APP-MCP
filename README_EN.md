@@ -41,7 +41,7 @@ Wrap ComfyUI App Mode workflows as MCP tools, so AI assistants can discover temp
    - `description`: detailed description shown in template details
    - Other headings: extra docs that can be read on demand
 
-6. Go to **Settings → MCP Server → Templates** and click **Create from Workflow**.
+6. Go to **Settings → MCP Server → Templates → Create from Workflow** and select one or more workflows. Existing templates are not overwritten.
 7. Connect your MCP client to `http://127.0.0.1:<comfyui-port>/app-mcp` or `http://127.0.0.1:8189/mcp`.
 8. Ask the AI to call `list_templates()` first, then `get_template()`, `run_template()`, or `run_templates()`.
 
@@ -99,8 +99,8 @@ In **Settings → MCP Server**, you can:
 
 - Configure the default `run_template(wait=true)` timeout
 - Configure template execution tokens, maximum uses, and token lifetime
-- Create, refresh, enable, disable, and delete templates
-- Scan workflows and create missing templates
+- Select one or more workflows to create templates, or refresh, enable, disable, and delete existing templates
+- Scan workflows with a `title` Markdown Note and create missing templates
 - Batch refresh existing templates
 - Export templates as a zip for standalone deployment
 

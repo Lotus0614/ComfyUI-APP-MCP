@@ -318,7 +318,8 @@ In **Settings → MCP Server**:
 - **Execution → Require Template Tokens**: require `get_template()` before execution to obtain a token
 - **Execution → Template Token Max Uses / Lifetime**: expire a token when either its queued-use count or lifetime is reached
 - **Templates**: view, refresh, enable, disable, and delete templates
-- **Auto Extract Templates**: scan workflows and create templates for workflows with a `title` Markdown Note
+- **Create from Workflow**: search and select one or more workflows, or select all current search results. Changing the search keeps your selections. Select a single workflow to preview its inputs and outputs. Manual creation does not require a `title` Markdown Note and does not overwrite existing templates, even if disabled. One failure does not stop the batch; the result shows created, skipped, and failed counts with failure reasons. Failed items stay selected for retry.
+- **Auto Extract Templates**: scan workflows with a `title` Markdown Note and create missing templates
 - **Batch Refresh Templates**: re-extract inputs, outputs, title, and description from same-name workflows
 - **Export Templates**: export current template JSON files as `mcp-templates.zip`
 

@@ -34,248 +34,260 @@ function renderWorkflowPreview(info) {
     return html;
 }
 
-/**
- * Place the workflow list under the search field.
- *
- * The list is a native popover, so it renders in the top layer: the settings
- * dialog's transformed/overflow-clipped ancestors no longer shift or cut it,
- * and `getBoundingClientRect()` matches the fixed coordinates it uses.
- */
-function positionDropdown(input, dropdown) {
-    const rect = input.getBoundingClientRect();
-    dropdown.style.top = `${rect.bottom + 2}px`;
-    dropdown.style.left = `${rect.left}px`;
-    dropdown.style.width = `${rect.width}px`;
+async function fetchWorkflow(name, signal) {
+    const workflow = await apiFetch(`/workflows/${encodeURIComponent(name)}`, { signal });
+    if (!Array.isArray(workflow?.nodes) || !workflow.nodes.length) {
+        throw new Error(t('invalidWorkflow'));
+    }
+    return workflow;
 }
 
-function showDropdown(input, dropdown) {
-    positionDropdown(input, dropdown);
-    dropdown.style.display = 'block';
-    try {
-        dropdown.showPopover?.();
-    } catch {
-        /* browser without popover support: fall back to a plain overlay */
-    }
-}
-
-function hideDropdown(dropdown) {
-    try {
-        dropdown.hidePopover?.();
-    } catch {
-        /* not open */
-    }
-    dropdown.style.display = 'none';
+async function createTemplate(name) {
+    const workflow = await fetchWorkflow(name);
+    const apiPrompt = await generateApiPrompt(workflow);
+    return apiFetch('/templates', {
+        method: 'POST',
+        body: JSON.stringify({ name, workflow, api_prompt: apiPrompt, create_only: true }),
+    });
 }
 
 export async function showCreateTemplateDialog(onDone, anchor = null) {
-    const shell = createModalShell({ width: 'min(680px,100%)', anchor });
-    const { overlay, modal, open, close } = shell;
+    let creating = false;
+    const { modal, open, close } = createModalShell({
+        width: 'min(680px,100%)',
+        anchor,
+        canClose: () => !creating,
+    });
 
     modal.innerHTML = `
         <div style="${S.modalHeader}">
-            <div>
-                <h3 style="${S.modalTitle}">${t('createTemplateFromWorkflow')}</h3>
-                <p style="${S.modalSubtitle}">${t('templatesTooltip')}</p>
-            </div>
+            <h3 style="${S.modalTitle}">${t('createTemplateFromWorkflow')}</h3>
         </div>
-        <div>
-            <label style="${S.label}">${t('workflow')}</label>
-            <div style="display:flex;gap:8px;align-items:center;position:relative;">
-                <div style="flex:1;position:relative;">
-                    <input id="mcp-wf-search" type="text" placeholder="${t('searchWorkflows')}" style="${S.input}" autocomplete="off" />
-                    <div id="mcp-wf-dropdown" style="${S.dropdown}"></div>
+        <fieldset id="mcp-wf-controls" style="border:0;margin:0;padding:0;min-width:0;">
+            <div style="display:flex;gap:8px;align-items:center;">
+                <input id="mcp-wf-search" type="search" aria-label="${t('searchWorkflows')}" placeholder="${t('searchWorkflows')}" style="${S.input}min-width:0;" autocomplete="off" />
+                <button type="button" id="mcp-wf-refresh" style="${S.btn}white-space:nowrap;">${t('refresh')}</button>
+            </div>
+            <div style="${S.toolbar}margin:9px 0;">
+                <label style="${S.workflowRow}padding:0;">
+                    <input type="checkbox" id="mcp-wf-all" style="${S.workflowCheck}" />
+                    ${t('selectMatching')}
+                </label>
+                <div style="${S.toolbarGroup}">
+                    <span id="mcp-wf-count" style="${S.status}" aria-live="polite"></span>
+                    <button type="button" id="mcp-wf-clear" style="${S.smallBtn}">${t('clearSelection')}</button>
                 </div>
-                <button id="mcp-wf-refresh" style="${S.btn}">${t('refresh')}</button>
             </div>
-        </div>
-        <div id="mcp-preview" style="${S.preview}"></div>
+            <div id="mcp-wf-list" style="${S.workflowList}"></div>
+        </fieldset>
+        <div id="mcp-preview" role="status" style="${S.preview}max-height:24vh;overflow-y:auto;overflow-wrap:anywhere;" hidden></div>
         <div style="${S.footer}">
-            <button id="mcp-save" style="${S.btn}${S.primaryBtn}" disabled>${t('createTemplate')}</button>
-            <button id="mcp-cancel" style="${S.btn}">${t('cancel')}</button>
+            <button type="button" id="mcp-save" style="${S.btn}${S.primaryBtn}" disabled>${t('createTemplate')}</button>
+            <button type="button" id="mcp-cancel" style="${S.btn}">${t('cancel')}</button>
         </div>
     `;
 
+    const controls = modal.querySelector('#mcp-wf-controls');
     const searchInput = modal.querySelector('#mcp-wf-search');
-    const dropdown = modal.querySelector('#mcp-wf-dropdown');
+    const refreshBtn = modal.querySelector('#mcp-wf-refresh');
+    const selectAll = modal.querySelector('#mcp-wf-all');
+    const clearBtn = modal.querySelector('#mcp-wf-clear');
+    const countLabel = modal.querySelector('#mcp-wf-count');
+    const list = modal.querySelector('#mcp-wf-list');
     const preview = modal.querySelector('#mcp-preview');
     const saveBtn = modal.querySelector('#mcp-save');
     const cancelBtn = modal.querySelector('#mcp-cancel');
-    const refreshBtn = modal.querySelector('#mcp-wf-refresh');
 
-    // Render the list in the top layer so the modal's scroll box cannot clip it.
-    dropdown.popover = 'manual';
+    const selected = new Set();
+    let existing = new Set();
+    let names = [];
+    let visibleChoices = [];
+    let previewRequest;
 
-    let selectedWorkflow = '';
-    let allWorkflows = [];
-    let removeDocumentClickListener = null;
-
-    function closeDropdown() {
-        hideDropdown(dropdown);
+    function updateControls() {
+        const count = selected.size;
+        const checked = visibleChoices.filter((box) => box.checked).length;
+        selectAll.disabled = !visibleChoices.length;
+        selectAll.checked = checked > 0 && checked === visibleChoices.length;
+        selectAll.indeterminate = checked > 0 && !selectAll.checked;
+        countLabel.textContent = t('selectedWorkflows', { count });
+        clearBtn.disabled = !count;
+        saveBtn.disabled = controls.disabled || !count || !!previewRequest;
+        saveBtn.textContent = count > 1 ? t('createTemplates', { count }) : t('createTemplate');
     }
 
-    function closeDialog() {
-        if (removeDocumentClickListener) {
-            document.removeEventListener('click', removeDocumentClickListener);
-            removeDocumentClickListener = null;
+    function renderList() {
+        const query = searchInput.value.trim().toLowerCase();
+        const rows = document.createDocumentFragment();
+        visibleChoices = [];
+        for (const name of names) {
+            if (!name.toLowerCase().includes(query)) continue;
+            const row = document.createElement('label');
+            row.style.cssText = S.workflowRow;
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.style.cssText = S.workflowCheck;
+            box.value = name;
+            box.checked = selected.has(name);
+            box.disabled = existing.has(name);
+            row.append(box, name);
+            if (box.disabled) {
+                row.style.cssText += `${S.rowDisabled}cursor:default;`;
+                const badge = document.createElement('span');
+                badge.style.cssText = `${S.badge}margin-left:auto;`;
+                badge.textContent = t('existingTemplate');
+                row.append(badge);
+            } else {
+                visibleChoices.push(box);
+            }
+            rows.append(row);
         }
-        window.removeEventListener('resize', keepDropdownAligned);
-        hideDropdown(dropdown);
-        close();
+        list.replaceChildren(rows);
+        if (!list.childElementCount) {
+            list.innerHTML = `<div style="${S.empty}">${t(names.length ? 'noMatchingWorkflows' : 'noWorkflowsFound')}</div>`;
+        }
+        updateControls();
     }
 
-    function renderDropdown(filter = '') {
-        dropdown.innerHTML = '';
-        const lower = filter.toLowerCase();
-        const matched = lower
-            ? allWorkflows.filter((workflow) =>
-                  workflow.name.toLowerCase().includes(lower),
-              )
-            : allWorkflows;
-
-        if (!matched.length) {
-            dropdown.innerHTML = `<div style="${S.dropdownItem};color:#888;">${t('noMatchingWorkflows')}</div>`;
-            showDropdown(searchInput, dropdown);
+    async function selectionChanged() {
+        previewRequest?.abort();
+        previewRequest = null;
+        preview.hidden = !selected.size;
+        preview.textContent = [...selected].join(', ');
+        if (selected.size !== 1) {
+            updateControls();
             return;
         }
 
-        for (const workflow of matched) {
-            const item = document.createElement('div');
-            item.textContent = workflow.name;
-            item.title = workflow.name;
-            item.style.cssText = S.dropdownItem;
-            if (workflow.name === selectedWorkflow) {
-                item.style.background = '#263a2b';
+        const [name] = selected;
+        previewRequest = new AbortController();
+        const { signal } = previewRequest;
+        updateControls();
+        preview.textContent = `${name} · ${t('analyzingWorkflow')}`;
+        try {
+            const workflow = await fetchWorkflow(name, signal);
+            const info = await apiFetch('/templates/extract', {
+                method: 'POST',
+                body: JSON.stringify({ workflow }),
+                signal,
+            });
+            if (signal.aborted) return;
+            preview.innerHTML = `${escapeHtml(name)}${renderWorkflowPreview(info)}`;
+        } catch (error) {
+            if (signal.aborted) return;
+            preview.textContent = `${name}: ${t('error', { message: error.message })}`;
+        } finally {
+            if (!signal.aborted) {
+                previewRequest = null;
+                updateControls();
             }
-            item.addEventListener('mouseenter', () => {
-                item.style.background = '#2a2a2a';
-            });
-            item.addEventListener('mouseleave', () => {
-                item.style.background =
-                    workflow.name === selectedWorkflow ? '#263a2b' : '';
-            });
-            item.addEventListener('click', () => {
-                selectedWorkflow = workflow.name;
-                searchInput.value = workflow.name;
-                closeDropdown();
-                void onWorkflowSelected(workflow.name);
-            });
-            dropdown.appendChild(item);
         }
-
-        showDropdown(searchInput, dropdown);
     }
 
     async function loadWorkflows() {
-        searchInput.value = '';
-        searchInput.placeholder = t('loading');
-        searchInput.disabled = true;
-        selectedWorkflow = '';
+        previewRequest?.abort();
+        previewRequest = null;
+        preview.hidden = true;
+        controls.disabled = true;
         saveBtn.disabled = true;
-
+        list.innerHTML = `<div style="${S.empty}">${t('loading')}</div>`;
         try {
-            const workflowData = await apiFetch('/workflows');
-            allWorkflows = workflowData.workflows || [];
-            searchInput.placeholder = allWorkflows.length
-                ? t('searchWorkflows')
-                : t('noWorkflowsFound');
-        } catch {
-            allWorkflows = [];
-            searchInput.placeholder = t('errorLoadingWorkflows');
-        }
-
-        searchInput.disabled = false;
-    }
-
-    async function onWorkflowSelected(name) {
-        if (!name) {
-            preview.innerHTML = '';
-            saveBtn.disabled = true;
-            return;
-        }
-
-        preview.innerHTML = mutedText(t('analyzingWorkflow'));
-        try {
-            const workflowContent = await apiFetch(`/workflows/${encodeURIComponent(name)}`);
-            const info = await apiFetch('/templates/extract', {
-                method: 'POST',
-                body: JSON.stringify({ workflow: workflowContent }),
-            });
-            preview.innerHTML = renderWorkflowPreview(info);
-            saveBtn.disabled = false;
-        } catch (e) {
-            preview.innerHTML = `<span style="color:#f66;">${escapeHtml(t('error', { message: e.message }))}</span>`;
+            const [workflowData, templateData] = await Promise.all([
+                apiFetch('/workflows'),
+                apiFetch('/templates?include_disabled=1'),
+            ]);
+            if (workflowData.error) throw new Error(workflowData.error);
+            const available = new Set(workflowData.workflows.map((workflow) => workflow.name).filter(Boolean));
+            names = [...available];
+            existing = new Set(templateData.templates.map((template) => template.name));
+            for (const name of selected) {
+                if (!available.has(name) || existing.has(name)) selected.delete(name);
+            }
+            controls.disabled = false;
+            searchInput.disabled = !names.length;
+            renderList();
+            void selectionChanged();
+        } catch (error) {
+            controls.disabled = false;
+            searchInput.disabled = true;
+            selectAll.disabled = true;
+            clearBtn.disabled = true;
+            list.innerHTML = `<div style="${S.empty}color:#f66;">${t('errorLoadingWorkflows')}: ${escapeHtml(error.message)}</div>`;
         }
     }
 
-    searchInput.addEventListener('input', () => {
-        selectedWorkflow = '';
-        saveBtn.disabled = true;
-        renderDropdown(searchInput.value);
+    list.addEventListener('change', ({ target }) => {
+        if (target.checked) selected.add(target.value);
+        else selected.delete(target.value);
+        void selectionChanged();
     });
-    searchInput.addEventListener('focus', () => {
-        renderDropdown(searchInput.value);
-    });
-    const keepDropdownAligned = () => {
-        if (dropdown.style.display === 'none') return;
-        positionDropdown(searchInput, dropdown);
-    };
-    modal.addEventListener('scroll', keepDropdownAligned, { passive: true });
-    window.addEventListener('resize', keepDropdownAligned);
-
-    removeDocumentClickListener = (event) => {
-        if (
-            !searchInput.contains(event.target) &&
-            !dropdown.contains(event.target)
-        ) {
-            closeDropdown();
+    selectAll.addEventListener('change', () => {
+        for (const box of visibleChoices) {
+            box.checked = selectAll.checked;
+            if (box.checked) selected.add(box.value);
+            else selected.delete(box.value);
         }
-    };
-    document.addEventListener('click', removeDocumentClickListener);
-
+        void selectionChanged();
+    });
+    clearBtn.addEventListener('click', () => {
+        selected.clear();
+        for (const box of visibleChoices) box.checked = false;
+        void selectionChanged();
+    });
+    searchInput.addEventListener('input', renderList);
     refreshBtn.addEventListener('click', () => void loadWorkflows());
-    cancelBtn.addEventListener('click', closeDialog);
+    cancelBtn.addEventListener('click', close);
     saveBtn.addEventListener('click', async () => {
-        if (!selectedWorkflow) return;
-
+        if (saveBtn.disabled || !selected.size) return;
+        const batch = [...selected];
+        const skipped = [];
+        const failed = [];
+        let created = 0;
+        creating = true;
+        controls.disabled = true;
+        cancelBtn.disabled = true;
         saveBtn.disabled = true;
         saveBtn.textContent = t('creating');
+        preview.hidden = false;
 
-        try {
-            const workflowContent = await apiFetch(`/workflows/${encodeURIComponent(selectedWorkflow)}`);
-
-            let apiPrompt = null;
-            try {
-                apiPrompt = await generateApiPrompt(workflowContent);
-            } catch (e) {
-                console.warn(
-                    '[MCP] Failed to generate API prompt, template will use backend conversion:',
-                    e,
-                );
-            }
-
-            await apiFetch('/templates', {
-                method: 'POST',
-                body: JSON.stringify({
-                    name: selectedWorkflow,
-                    workflow: workflowContent,
-                    api_prompt: apiPrompt,
-                }),
+        for (const [index, name] of batch.entries()) {
+            preview.textContent = t('creationProgress', {
+                current: index + 1, total: batch.length, name,
             });
-
-            closeDialog();
-            if (onDone) onDone();
-        } catch (e) {
-            alert(t('failedCreateTemplate', { message: e.message }));
-            saveBtn.disabled = false;
-            saveBtn.textContent = t('createTemplate');
+            try {
+                const result = await createTemplate(name);
+                if (result.skipped) skipped.push(name);
+                else created++;
+                existing.add(name);
+                selected.delete(name);
+            } catch (error) {
+                failed.push(`${name}: ${error.message}`);
+            }
         }
+
+        creating = false;
+        controls.disabled = false;
+        cancelBtn.disabled = false;
+        cancelBtn.textContent = t('close');
+        renderList();
+        preview.textContent = t('creationResult', {
+            created, skipped: skipped.length, failed: failed.length,
+        });
+        for (const name of skipped) {
+            const item = document.createElement('div');
+            item.textContent = `${name}: ${t('existingTemplate')}`;
+            preview.append(item);
+        }
+        for (const message of failed) {
+            const item = document.createElement('div');
+            item.style.color = '#f99';
+            item.textContent = message;
+            preview.append(item);
+        }
+        if (batch.length === 1 && created) close();
+        if (created || skipped.length) await onDone?.();
     });
 
     open();
     await loadWorkflows();
-    overlay.addEventListener('click', (event) => {
-        if (event.target === overlay) {
-            closeDialog();
-        }
-    });
 }

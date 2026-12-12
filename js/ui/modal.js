@@ -25,7 +25,11 @@ function findHost(anchor) {
     return host;
 }
 
-export function createModalShell({ width = 'min(720px,100%)', anchor = null } = {}) {
+export function createModalShell({
+    width = 'min(720px,100%)',
+    anchor = null,
+    canClose = () => true,
+} = {}) {
     const overlay = document.createElement('div');
     // pointer-events:auto is required: the settings dialog sets
     // `document.body { pointer-events: none }`, and the overlay would otherwise
@@ -43,7 +47,7 @@ export function createModalShell({ width = 'min(720px,100%)', anchor = null } = 
     }
 
     overlay.addEventListener('click', (event) => {
-        if (event.target === overlay) overlay.remove();
+        if (event.target === overlay && canClose()) overlay.remove();
     });
 
     overlay.appendChild(modal);

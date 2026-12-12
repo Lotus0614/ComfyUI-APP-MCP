@@ -258,14 +258,21 @@ async def create_template(request):
     name = data.get("name")
     workflow = data.get("workflow")
     api_prompt = data.get("api_prompt")  # Pre-converted API format from frontend
+    create_only = data.get("create_only", False)
+    if not isinstance(create_only, bool):
+        return web.json_response({"error": "create_only must be a boolean"}, status=400)
     if not name or not workflow:
         return web.json_response({"error": "name and workflow required"}, status=400)
     if not isinstance(workflow, dict) or "nodes" not in workflow:
         return web.json_response({"error": "Invalid workflow content (missing nodes)"}, status=400)
     try:
-        template = await template_manager.save_template(name, workflow, api_prompt=api_prompt)
+        template = await template_manager.save_template(
+            name, workflow, api_prompt=api_prompt, create_only=create_only,
+        )
     except ValueError as e:
         return web.json_response({"error": str(e)}, status=400)
+    if template is None:
+        return web.json_response({"skipped": True, "reason": "template exists"})
     return web.json_response(template)
 
 
