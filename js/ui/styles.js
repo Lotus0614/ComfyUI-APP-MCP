@@ -71,10 +71,12 @@ export const S = {
         'width:100%;min-height:30px;padding:5px 9px;background:#181818;color:#ddd;border:1px solid #3a3a3a;border-radius:6px;box-sizing:border-box;outline:none;',
     label:
         'display:block;font-size:12px;color:#aaa;margin-bottom:6px;',
-    dropdown:
-        'display:none;position:fixed;margin:0;inset:auto;max-height:260px;overflow-y:auto;background:#202020;border:1px solid #444;border-radius:8px;z-index:10001;box-shadow:0 12px 28px rgba(0,0,0,.4);',
-    dropdownItem:
-        'padding:8px 10px;cursor:pointer;font-size:12px;color:#ddd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;',
+    workflowList:
+        'height:clamp(110px,30vh,260px);overflow-y:auto;border:1px solid #3a3a3a;border-radius:7px;background:#181818;',
+    workflowRow:
+        'display:flex;gap:8px;align-items:center;padding:7px 10px;cursor:pointer;font-size:12px;color:#ddd;overflow-wrap:anywhere;',
+    workflowCheck:
+        'margin:0;flex-shrink:0;accent-color:#88ce94;cursor:inherit;',
     preview:
         'margin:10px 0 0;font-size:12px;color:#aaa;line-height:1.4;min-height:42px;padding:8px;border:1px solid #333;border-radius:7px;background:#1a1a1a;box-sizing:border-box;',
     previewGrid:

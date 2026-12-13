@@ -41,7 +41,7 @@
     - `description`：模板详细说明，显示在模板详情中
     - 其他标题：作为可按需读取的模板文档
 
-6. 在 **Settings → MCP Server → Templates** 点击 **Create from Workflow** 创建模板。
+6. 在 **Settings → MCP Server → Templates** 点击 **从工作流创建（Create from Workflow）**，勾选一个或多个工作流创建模板。已有模板不会被覆盖。
 7. 在 MCP 客户端连接 `http://127.0.0.1:<ComfyUI 端口>/app-mcp` 或 `http://127.0.0.1:8189/mcp`。
 8. 让 AI 先调用 `list_templates()`，再调用 `get_template()`、`run_template()` 或 `run_templates()`。
 
@@ -99,8 +99,8 @@ http://127.0.0.1:8189/mcp
 
 - 设置 `run_template(wait=true)` 默认等待超时
 - 配置模板执行令牌、最大使用次数和有效时间
-- 创建、刷新、启用、禁用、删除模板
-- 扫描工作流并自动创建缺失模板
+- 手动选择一个或多个工作流创建模板，或刷新、启用、禁用、删除已有模板
+- 扫描带 `title` Markdown Note 的工作流并自动创建缺失模板
 - 批量刷新已有模板
 - 导出模板 zip，用于独立部署
 

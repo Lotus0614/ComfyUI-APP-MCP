@@ -1629,9 +1629,20 @@ async def run_templates(pipeline: dict, timeout_per_step: float = 300) -> dict:
     }
 
 
-async def save_template(name: str, workflow: dict, outputs: dict | None = None, api_prompt: dict | None = None) -> dict:
+async def save_template(
+    name: str,
+    workflow: dict,
+    outputs: dict | None = None,
+    api_prompt: dict | None = None,
+    *,
+    create_only: bool = False,
+) -> dict | None:
+    """Save a template, returning None when create_only finds an existing file."""
     _ensure_dir()
     path = _template_path(name)  # Validate the name before doing any work
+    if create_only and path.exists():
+        return None
+
     info = await extract_template_info(workflow)
     template = {
         "name": name,
@@ -1643,7 +1654,20 @@ async def save_template(name: str, workflow: dict, outputs: dict | None = None, 
         "inputs": info["inputs"],
         "outputs": outputs or info["outputs"],
     }
-    path.write_text(json.dumps(template, indent=2, ensure_ascii=False), encoding="utf-8")
+    content = json.dumps(template, indent=2, ensure_ascii=False)
+    if create_only:
+        try:
+            target = path.open("x", encoding="utf-8")
+        except FileExistsError:
+            return None
+        try:
+            with target:
+                target.write(content)
+        except (OSError, UnicodeError):
+            path.unlink(missing_ok=True)
+            raise
+    else:
+        path.write_text(content, encoding="utf-8")
     return template
 
 

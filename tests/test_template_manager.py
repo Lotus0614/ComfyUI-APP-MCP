@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import tempfile
 import unittest
@@ -89,6 +90,45 @@ class TemplateFilenameTests(unittest.TestCase):
     def test_dot_names_rejected(self) -> None:
         with self.assertRaises(ValueError):
             tm._template_filename("..")
+
+
+class TemplateCreateOnlyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_skips_disabled_template_and_normalized_filename_collision(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch.object(tm.config, "get_template_dir", return_value=Path(directory)),
+                patch.object(tm, "_get_node_definitions", return_value={}),
+            ):
+                workflow = {"nodes": []}
+                await tm.save_template("sub/workflow", workflow)
+                template_path = Path(directory) / "sub_workflow.json"
+                tm.update_template("sub/workflow", {"disabled": True})
+                original = template_path.read_bytes()
+
+                self.assertIsNone(await tm.save_template("sub/workflow", workflow, create_only=True))
+                self.assertIsNone(await tm.save_template("sub_workflow", workflow, create_only=True))
+                self.assertEqual(template_path.read_bytes(), original)
+
+                saved = await tm.save_template("sub/workflow", workflow)
+                self.assertFalse(saved["disabled"])
+
+    async def test_concurrent_create_only_requests_keep_first_template(self) -> None:
+        async def extract_info(workflow):
+            await asyncio.sleep(0)
+            return {"title": workflow["title"], "description": "", "inputs": {}, "outputs": {}}
+
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch.object(tm.config, "get_template_dir", return_value=Path(directory)),
+                patch.object(tm, "extract_template_info", side_effect=extract_info),
+            ):
+                first, second = await asyncio.gather(
+                    tm.save_template("sub/workflow", {"title": "First"}, create_only=True),
+                    tm.save_template("sub_workflow", {"title": "Second"}, create_only=True),
+                )
+                self.assertIsNotNone(first)
+                self.assertIsNone(second)
+                self.assertEqual(tm.get_template("sub/workflow"), first)
 
 
 class PublicOutputNameTests(unittest.TestCase):
