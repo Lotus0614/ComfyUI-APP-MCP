@@ -1,6 +1,6 @@
 # 工具参考
 
-[← 返回 README](../../README.md) | [文档索引](../README.md) | [独立部署](./standalone.md) | [故障排查](./troubleshooting.md)
+[← 返回 README](../../README.md) | [文档索引](../README.md) | [独立部署](./standalone.md) | [故障排查](./troubleshooting.md) | [HTTP 工具接口](./http.md)
 
 本文描述 MCP 工具的参数、返回结构和推荐调用方式。
 
@@ -134,6 +134,8 @@
 ```
 
 超时不代表任务失败。继续调用 `get_template_result(name, run_id, wait=true)` 即可等待同一次运行。
+
+执行失败时返回 `status: "failed"`、可读的 `error` 摘要（含出错节点 id/类型、异常类型和消息），并在 `comfyui_error` 中保留 ComfyUI 原始错误：执行失败时为 `messages`（含 `execution_error` 的 `exception_message`、`traceback`、节点输入输出），提交被拒时为 `error` 与 `node_errors` 原始结构；`details` 同步保留原始消息或响应体。
 
 ## 内联引用 (`@{ref}`)
 
@@ -332,11 +334,12 @@ result2 = run_template(
 - **启用更新模板文档**：允许 `update_template_doc` 修改模板文档
 - **暴露模板编写指南工具**：控制 `get_template_authoring_guide` 是否出现在 MCP 工具列表中（默认开启）
 - **图片嵌入工作流**：把原始工作流与 API Prompt 写入生成图片的元数据
+- **启用 HTTP 工具接口 / HTTP 工具接口令牌**：控制 `/mcp-server/api/tools/*` 是否开启及可选 Bearer 鉴权，详见 [HTTP 工具接口](./http.md)
 - **维护 → 一键清除所有上传图片**：清空 ComfyUI `input/mcp_cache` 目录
 
 ### 模板与数据格式
 
-- 模板以 `api_prompt` 的 `(api_key, widget)` 作为绑定锚点；`workflow` 仅作为不透明数据保存（用于图片元数据），不再解析 UI 工作流格式，也不会回写用户工作流文件
+- 模板以 `api_prompt` 的 `(api_key, widget)` 作为绑定锚点；`workflow` 仅作为不透明数据保存（用于图片元数据），不参与解析，也不会回写用户工作流文件
 - 模板文件位于 `templates/<模板名>.json`，`schema_version` 为 `2`，字段包括 `title`、`description`、`disabled`、`docs`、`api_prompt`、`inputs`、`outputs`、`workflow`
 - 导出模板压缩包可调用 `GET <ComfyUI 地址>/mcp-server/api/templates/export`，压缩包只包含模板文件：
 

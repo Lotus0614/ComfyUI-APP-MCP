@@ -132,7 +132,7 @@ Add the JSON above to `.cursor/mcp.json`.
 }
 ```
 
-## Template Migration
+## Exporting Templates to Standalone
 
 On the ComfyUI side, export templates through the plugin HTTP endpoint:
 
@@ -142,4 +142,4 @@ GET http://<comfyui-host>:<port>/mcp-server/api/templates/export
 
 The returned `mcp-templates.zip` contains only `templates/*.json`. You can also copy the plugin's `templates/` folder from the ComfyUI machine directly.
 
-For standalone deployment, place `templates/` on the MCP machine and point `templates.dir` in `mcp.config.json` to it. The standalone server also migrates legacy templates (no `schema_version`) to schema v2 on startup and supports the plugin settings file; legacy templates keep working without re-binding.
+For standalone deployment, place `templates/` on the MCP machine and point `templates.dir` in `mcp.config.json` to it. Runtime settings live in `mcp_settings.json` (override path with `MCP_SETTINGS_FILE`).

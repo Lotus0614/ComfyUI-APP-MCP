@@ -18,6 +18,8 @@ DEFAULT_TEMPLATE_TOKEN_ENABLED = False
 DEFAULT_TEMPLATE_TOKEN_MAX_USES = 50
 DEFAULT_TEMPLATE_TOKEN_TTL_HOURS = 12.0
 DEFAULT_TEMPLATE_AUTHORING_GUIDE_ENABLED = True
+DEFAULT_HTTP_TOOLS_ENABLED = True
+DEFAULT_HTTP_TOOLS_TOKEN = ""
 # Max tasks allowed in the ComfyUI queue (running + pending) before run_template
 # is rejected. <= 0 (including the default -1) means unlimited.
 DEFAULT_MAX_CONCURRENCY = -1
@@ -34,6 +36,8 @@ _runtime_template_token_enabled: bool | None = None
 _runtime_template_token_max_uses: int | None = None
 _runtime_template_token_ttl_hours: float | None = None
 _runtime_template_authoring_guide_enabled: bool | None = None
+_runtime_http_tools_enabled: bool | None = None
+_runtime_http_tools_token: str | None = None
 
 
 def get_settings_file_path() -> Path:
@@ -71,6 +75,8 @@ def _reset_runtime_settings() -> None:
     global _runtime_template_token_max_uses
     global _runtime_template_token_ttl_hours
     global _runtime_template_authoring_guide_enabled
+    global _runtime_http_tools_enabled
+    global _runtime_http_tools_token
     _runtime_run_template_timeout = None
     _runtime_update_doc_enabled = None
     _runtime_max_concurrency = None
@@ -79,6 +85,8 @@ def _reset_runtime_settings() -> None:
     _runtime_template_token_max_uses = None
     _runtime_template_token_ttl_hours = None
     _runtime_template_authoring_guide_enabled = None
+    _runtime_http_tools_enabled = None
+    _runtime_http_tools_token = None
 
 
 def _apply_persisted_settings() -> None:
@@ -91,6 +99,8 @@ def _apply_persisted_settings() -> None:
     global _runtime_template_token_max_uses
     global _runtime_template_token_ttl_hours
     global _runtime_template_authoring_guide_enabled
+    global _runtime_http_tools_enabled
+    global _runtime_http_tools_token
     data = _read_persisted_settings()
     if not data:
         return
@@ -129,6 +139,12 @@ def _apply_persisted_settings() -> None:
             data.get("template_authoring_guide_enabled"),
             DEFAULT_TEMPLATE_AUTHORING_GUIDE_ENABLED,
         )
+    if "http_tools_enabled" in data:
+        _runtime_http_tools_enabled = _to_bool(
+            data.get("http_tools_enabled"), DEFAULT_HTTP_TOOLS_ENABLED
+        )
+    if "http_tools_token" in data:
+        _runtime_http_tools_token = str(data.get("http_tools_token") or "").strip()
 
 
 def configure(config_path: str | os.PathLike[str] | None = None) -> None:
@@ -417,6 +433,40 @@ def set_template_authoring_guide_enabled(value: bool) -> bool:
     return _runtime_template_authoring_guide_enabled
 
 
+def get_http_tools_enabled() -> bool:
+    """Whether the HTTP tool API (/mcp-server/api/tools/*) is enabled."""
+    if _runtime_http_tools_enabled is not None:
+        return _runtime_http_tools_enabled
+    value = os.environ.get("MCP_HTTP_TOOLS_ENABLED")
+    if value is None:
+        value = _section("mcp").get("httpToolsEnabled", DEFAULT_HTTP_TOOLS_ENABLED)
+    return _to_bool(value, DEFAULT_HTTP_TOOLS_ENABLED)
+
+
+def set_http_tools_enabled(value: bool) -> bool:
+    """Override whether the HTTP tool API is enabled."""
+    global _runtime_http_tools_enabled
+    _runtime_http_tools_enabled = bool(value)
+    return _runtime_http_tools_enabled
+
+
+def get_http_tools_token() -> str:
+    """Optional bearer token required by the HTTP tool API (empty = disabled)."""
+    if _runtime_http_tools_token is not None:
+        return _runtime_http_tools_token
+    value = os.environ.get("MCP_HTTP_TOOLS_TOKEN")
+    if value is None:
+        value = _section("mcp").get("httpToolsToken", DEFAULT_HTTP_TOOLS_TOKEN)
+    return str(value or "").strip()
+
+
+def set_http_tools_token(value: str) -> str:
+    """Override the HTTP tool API bearer token."""
+    global _runtime_http_tools_token
+    _runtime_http_tools_token = str(value or "").strip()
+    return _runtime_http_tools_token
+
+
 def get_runtime_settings() -> dict[str, Any]:
     """Return all UI-editable runtime settings as one mapping."""
     return {
@@ -428,6 +478,8 @@ def get_runtime_settings() -> dict[str, Any]:
         "template_token_max_uses": get_template_token_max_uses(),
         "template_token_ttl_hours": get_template_token_ttl_hours(),
         "template_authoring_guide_enabled": get_template_authoring_guide_enabled(),
+        "http_tools_enabled": get_http_tools_enabled(),
+        "http_tools_token": get_http_tools_token(),
     }
 
 

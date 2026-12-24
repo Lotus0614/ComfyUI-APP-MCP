@@ -59,6 +59,19 @@ const FIELDS = [
         nameKey: 'embedWorkflowMetadataSetting',
         tipKey: 'embedWorkflowMetadataTooltip',
     },
+    {
+        key: 'http_tools_enabled',
+        kind: 'boolean',
+        nameKey: 'httpToolsEnabledSetting',
+        tipKey: 'httpToolsEnabledTooltip',
+    },
+    {
+        key: 'http_tools_token',
+        kind: 'text',
+        secret: true,
+        nameKey: 'httpToolsTokenSetting',
+        tipKey: 'httpToolsTokenTooltip',
+    },
 ];
 
 export default function SettingsPage() {
@@ -104,6 +117,8 @@ export default function SettingsPage() {
                         throw new Error(`${t(field.nameKey)}: invalid number`);
                     }
                     payload[field.key] = num;
+                } else if (field.kind === 'text') {
+                    payload[field.key] = String(raw ?? '').trim();
                 } else {
                     payload[field.key] = Boolean(raw);
                 }
@@ -168,15 +183,24 @@ export default function SettingsPage() {
                                           onChange=${(event) =>
                                               setField(field.key, event.currentTarget.checked)}
                                       />`
-                                    : html`<input
-                                          class="mcp-input"
-                                          type="number"
-                                          min=${field.min}
-                                          step=${field.step}
-                                          value=${value ?? ''}
-                                          onInput=${(event) =>
-                                              setField(field.key, event.currentTarget.value)}
-                                      />`}
+                                    : field.kind === 'text'
+                                      ? html`<input
+                                            class="mcp-input"
+                                            type=${field.secret ? 'password' : 'text'}
+                                            autocomplete="off"
+                                            value=${value ?? ''}
+                                            onInput=${(event) =>
+                                                setField(field.key, event.currentTarget.value)}
+                                        />`
+                                      : html`<input
+                                            class="mcp-input"
+                                            type="number"
+                                            min=${field.min}
+                                            step=${field.step}
+                                            value=${value ?? ''}
+                                            onInput=${(event) =>
+                                                setField(field.key, event.currentTarget.value)}
+                                        />`}
                             </div>
                         </div>
                     </div>`;

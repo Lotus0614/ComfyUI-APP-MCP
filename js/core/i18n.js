@@ -112,6 +112,12 @@ const I18N = {
         authoringGuideEnabledSetting: 'Expose Template Authoring Guide Tool',
         authoringGuideEnabledTooltip:
             'Expose the get_template_authoring_guide MCP tool, which returns a skill-style guide for creating and modifying templates',
+        httpToolsEnabledSetting: 'Enable HTTP Tool API',
+        httpToolsEnabledTooltip:
+            'Expose the same tools over HTTP under /mcp-server/api/tools/{tool}; disabled returns 404 for all tool routes',
+        httpToolsTokenSetting: 'HTTP Tool API Token',
+        httpToolsTokenTooltip:
+            'Optional bearer token for /mcp-server/api/tools/*. When set, requests must send Authorization: Bearer <token>. Leave empty to rely on ComfyUI network access control.',
         embedWorkflowMetadataSetting: 'Embed Workflow in Images',
         embedWorkflowMetadataTooltip:
             'Embed the raw workflow and API prompt into generated image metadata',
@@ -242,6 +248,12 @@ const I18N = {
         authoringGuideEnabledSetting: '暴露模板编写指南工具',
         authoringGuideEnabledTooltip:
             '向 Agent 暴露 get_template_authoring_guide 工具，返回如何从工作流创建和修改模板的说明文档',
+        httpToolsEnabledSetting: '启用 HTTP 工具接口',
+        httpToolsEnabledTooltip:
+            '通过 /mcp-server/api/tools/{tool} 提供与 MCP 工具相同效果的 HTTP 接口；关闭后所有工具路由返回 404',
+        httpToolsTokenSetting: 'HTTP 工具接口令牌',
+        httpToolsTokenTooltip:
+            '可选的 Bearer 令牌。填写后调用 /mcp-server/api/tools/* 必须携带 Authorization: Bearer <令牌>；留空则仅依赖 ComfyUI 的网络访问边界。',
         embedWorkflowMetadataSetting: '图片嵌入工作流',
         embedWorkflowMetadataTooltip:
             '将原始工作流和 API Prompt 写入生成图片的元数据',

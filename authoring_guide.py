@@ -110,6 +110,7 @@ needed after edits.
 - ComfyUI HTTP API: {comfyui_url}
 - Plugin HTTP API base: {api_base}
 - MCP HTTP endpoint: {public_url}/app-mcp
+- HTTP tool API (same tools as MCP): {api_base}/tools/<tool> (POST; read-only tools accept GET)
 - Templates directory: {templates_dir}
 - Plugin settings file: {settings_file}
 - Plugin source directory: {plugin_dir}

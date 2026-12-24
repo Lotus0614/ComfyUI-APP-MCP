@@ -1,6 +1,6 @@
 # Tool Reference
 
-[← Back to README](../../README_EN.md) | [Docs Index](../README.md) | [Standalone](./standalone.md) | [Troubleshooting](./troubleshooting.md)
+[← Back to README](../../README_EN.md) | [Docs Index](../README.md) | [Standalone](./standalone.md) | [Troubleshooting](./troubleshooting.md) | [HTTP Tool API](./http.md)
 
 This page describes MCP tool parameters, return formats, and recommended usage.
 
@@ -134,6 +134,8 @@ Notes:
 ```
 
 A timeout does not mean the generation failed. Continue waiting with `get_template_result(name, run_id, wait=true)`.
+
+When execution fails, the result has `status: "failed"`, a readable `error` summary (failing node id/type, exception type and message), and `comfyui_error` containing ComfyUI's raw error: for execution failures `messages` (including the `execution_error` `exception_message`, `traceback`, node inputs/outputs), and for rejected prompts the raw `error` and `node_errors`. `details` also keeps the original messages or response body.
 
 ## Inline References (`@{ref}`)
 
@@ -338,11 +340,12 @@ The panel's Settings page persists to `mcp_settings.json` in the plugin director
 - **Enable Update Template Doc**: allow `update_template_doc` to modify template docs
 - **Expose Template Authoring Guide Tool**: whether `get_template_authoring_guide` appears in the MCP tool list (on by default)
 - **Embed Workflow in Images**: embed the raw workflow and API prompt in generated image metadata
+- **Enable HTTP Tool API / HTTP Tool API Token**: control `/mcp-server/api/tools/*` and its optional bearer auth; see [HTTP Tool API](./http.md)
 - **Maintenance → Clear All Uploaded Images**: clears the ComfyUI `input/mcp_cache` directory
 
 ### Template and Data Format
 
-- Templates anchor bindings on `(api_key, widget)` in `api_prompt`; `workflow` is stored opaquely for image metadata only, and UI workflow formats are no longer parsed or rewritten
+- Templates anchor bindings on `(api_key, widget)` in `api_prompt`; `workflow` is stored opaquely for image metadata only and is never parsed or rewritten
 - Template files live in `templates/<name>.json` with `schema_version: 2` and fields `title`, `description`, `disabled`, `docs`, `api_prompt`, `inputs`, `outputs`, `workflow`
 - To export templates, call `GET <comfyui-url>/mcp-server/api/templates/export`. The archive contains only template files:
 

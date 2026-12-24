@@ -132,7 +132,7 @@ http://127.0.0.1:8189/mcp
 }
 ```
 
-## 模板迁移
+## 导出模板到独立部署
 
 从 ComfyUI 侧导出模板可使用插件 HTTP 接口：
 
@@ -142,4 +142,4 @@ GET http://<ComfyUI 主机>:<端口>/mcp-server/api/templates/export
 
 返回的 `mcp-templates.zip` 只包含 `templates/*.json`。也可以直接复制 ComfyUI 机器上插件目录的 `templates/` 文件夹。
 
-独立部署时，把 `templates/` 放到 MCP 机器，并在 `mcp.config.json` 的 `templates.dir` 指向该目录。独立服务启动时同样会自动把旧版模板（无 `schema_version`）迁移到 schema v2，并支持读取插件设置文件；旧模板无需重新绑定即可继续运行。
+独立部署时，把 `templates/` 放到 MCP 机器，并在 `mcp.config.json` 的 `templates.dir` 指向该目录；运行设置保存在 `mcp_settings.json`，可用 `MCP_SETTINGS_FILE` 指定路径。

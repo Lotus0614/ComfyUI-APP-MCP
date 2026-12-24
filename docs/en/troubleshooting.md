@@ -27,7 +27,6 @@ Check:
 2. The workflow was not only exported locally through **Export**.
 3. The template was created in the management panel: click the plugin icon in the top toolbar → **Templates** → **+ New from Workflow**.
 4. The template is not disabled. Disabled templates do not appear in `list_templates()`.
-5. After upgrading from an older version, check the ComfyUI startup log for `[Migration]` errors if legacy templates were not migrated automatically.
 
 ## Workflow Not Found When Creating a Template
 

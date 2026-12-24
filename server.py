@@ -9,51 +9,28 @@ from mcp.server.transport_security import TransportSecuritySettings
 
 try:
     from .comfyui_client import ComfyUIClient
-    from . import config, template_manager
-    from .authoring_guide import build_template_authoring_guide
+    from . import config, template_manager, tool_service
+    from .tool_service import (
+        UPLOAD_IMAGE_TIP as _UPLOAD_IMAGE_TIP,
+        ToolResult,
+        filter_models as _filter_models,
+        format_upload_result as _format_upload_result,
+    )
 except ImportError:
     from comfyui_client import ComfyUIClient
     import config
     import template_manager
-    from authoring_guide import build_template_authoring_guide
+    import tool_service
+    from tool_service import (
+        UPLOAD_IMAGE_TIP as _UPLOAD_IMAGE_TIP,
+        ToolResult,
+        filter_models as _filter_models,
+        format_upload_result as _format_upload_result,
+    )
 
 logger = logging.getLogger(__name__)
 
 _AUTHORING_GUIDE_TOOL_NAME = "get_template_authoring_guide"
-
-_UPLOAD_IMAGE_TIP = (
-    "优先直接在模板 params 中使用图片 ref，不必先调用 upload_image。"
-    "新本地图片：{\"image\": \"@{C:/images/input.png}\"}；"
-    "file URI：{\"image\": \"@{file:///C:/images/input.png}\"}；"
-    "远程图片：{\"image\": \"@{https://example.com/input.png}\"}；"
-    "Base64：{\"image\": \"@{data:image/png;base64,...}\"}；"
-    "模板结果：run_template 用 @{result://<run-id>/<output>/0}，"
-    "run_templates 用 @{step://<step-id>/<output>/0}。"
-    "直接图片 ref 会自动缓存到 input/mcp_cache。"
-)
-
-
-def _format_upload_result(result: dict) -> dict:
-    """Expose only the path accepted by template image inputs plus guidance."""
-    image = str(result.get("name", "") or "")
-    if not image:
-        raise ValueError("ComfyUI upload response did not include an image path")
-    return {"image": image, "tip": _UPLOAD_IMAGE_TIP}
-
-
-def _filter_models(models: list[str], keywords: str) -> list[str]:
-    """Filter model names using case-insensitive AND/OR substring matching."""
-    expression = (keywords or "").strip().lower()
-    if not expression:
-        return models
-    branches = []
-    for branch in expression.split("|"):
-        terms = [term for term in branch.replace("&", " ").split() if term]
-        if terms:
-            branches.append(terms)
-    if not branches:
-        return models
-    return [model for model in models if any(all(term in model.lower() for term in terms) for terms in branches)]
 
 # Disable DNS rebinding protection so LAN clients can connect.
 # Security is handled by ComfyUI's own --listen flag instead.
@@ -65,6 +42,15 @@ _TRANSPORT_SECURITY = TransportSecuritySettings(
 def _json(obj) -> str:
     """Serialize a tool result without ASCII-escaping CJK text."""
     return json.dumps(obj, ensure_ascii=False)
+
+
+def _serialize(result: ToolResult) -> str:
+    """Serialize a shared ToolResult into the MCP text response."""
+    if result.content_type.startswith("text/") and isinstance(result.payload, str):
+        return result.payload
+    if result.pretty:
+        return json.dumps(result.payload, indent=2, ensure_ascii=False)
+    return _json(result.payload)
 
 
 def _format_template_result(result: dict) -> str:
@@ -113,14 +99,11 @@ def create_mcp_server(client: ComfyUIClient | None = None) -> FastMCP:
         template names and titles; call get_template before execution.
         """
         logger.info("[MCP] list_templates()")
-        try:
-            templates = template_manager.list_public_templates()
-            result = json.dumps({"templates": templates}, ensure_ascii=False)
-            logger.info(f"[MCP] list_templates → {len(templates)} templates")
-            return result
-        except Exception as e:
-            logger.error(f"[MCP] list_templates error: {e}")
-            return _json({"error": str(e)})
+        result = await tool_service.list_templates()
+        payload = result.payload if isinstance(result.payload, dict) else {}
+        templates = payload.get("templates", [])
+        logger.info(f"[MCP] list_templates → {len(templates)} templates")
+        return _serialize(result)
 
     @mcp.tool()
     async def get_template(name: str) -> str:
@@ -130,20 +113,11 @@ def create_mcp_server(client: ComfyUIClient | None = None) -> FastMCP:
             name: Template name.
         """
         logger.info(f"[MCP] get_template(name={name!r})")
-        try:
-            template = template_manager.get_template(name)
-            if not template:
-                logger.warning(f"[MCP] get_template → not found: {name}")
-                return _json({"error": f"Template '{name}' not found"})
-            if template_manager.is_template_disabled(template):
-                logger.warning(f"[MCP] get_template → disabled: {name}")
-                return _json({"error": f"Template '{name}' is disabled"})
-            schema = template_manager.build_public_template_schema(template)
-            schema.update(template_manager.build_template_token_fields(template))
-            return _json(schema)
-        except Exception as e:
-            logger.error(f"[MCP] get_template error: {e}")
-            return _json({"error": str(e)})
+        result = await tool_service.get_template(name)
+        payload = result.payload if isinstance(result.payload, dict) else {}
+        if payload.get("error"):
+            logger.warning(f"[MCP] get_template → {payload['error']}")
+        return _serialize(result)
 
     @mcp.tool()
     async def read_template_doc(name: str, title: str) -> str:
@@ -154,14 +128,11 @@ def create_mcp_server(client: ComfyUIClient | None = None) -> FastMCP:
             title: Documentation section title to read.
         """
         logger.info(f"[MCP] read_template_doc(name={name!r}, title={title!r})")
-        try:
-            result = template_manager.read_template_doc(name, title)
-            if result.get("error"):
-                logger.warning(f"[MCP] read_template_doc → {result['error']}")
-            return _json(result)
-        except Exception as e:
-            logger.error(f"[MCP] read_template_doc error: {e}")
-            return _json({"error": str(e)})
+        result = await tool_service.read_template_doc(name, title)
+        payload = result.payload if isinstance(result.payload, dict) else {}
+        if payload.get("error"):
+            logger.warning(f"[MCP] read_template_doc → {payload['error']}")
+        return _serialize(result)
 
     @mcp.tool()
     async def update_template_doc(name: str, title: str, content: str, mode: str = "replace") -> str:
@@ -174,16 +145,11 @@ def create_mcp_server(client: ComfyUIClient | None = None) -> FastMCP:
             mode: "replace" to overwrite entirely, "append" to add to the end.
         """
         logger.info(f"[MCP] update_template_doc(name={name!r}, title={title!r}, mode={mode!r})")
-        if not config.get_update_doc_enabled():
-            return _json({"error": "update_template_doc is disabled. Enable it in MCP Server settings."})
-        try:
-            result = await template_manager.update_template_doc(name, title, content, mode)
-            if result.get("error"):
-                logger.warning(f"[MCP] update_template_doc → {result['error']}")
-            return _json(result)
-        except Exception as e:
-            logger.error(f"[MCP] update_template_doc error: {e}")
-            return _json({"error": str(e)})
+        result = await tool_service.update_template_doc(name, title, content, mode)
+        payload = result.payload if isinstance(result.payload, dict) else {}
+        if payload.get("error"):
+            logger.warning(f"[MCP] update_template_doc → {payload['error']}")
+        return _serialize(result)
 
     @mcp.tool()
     async def get_template_authoring_guide() -> str:
@@ -194,18 +160,11 @@ def create_mcp_server(client: ComfyUIClient | None = None) -> FastMCP:
         an existing template. Call this before creating or modifying templates.
         """
         logger.info("[MCP] get_template_authoring_guide()")
-        if not config.get_template_authoring_guide_enabled():
-            return _json(
-                {
-                    "error": "get_template_authoring_guide is disabled. "
-                    "Enable it in MCP Server settings."
-                }
-            )
-        try:
-            return build_template_authoring_guide()
-        except Exception as e:
-            logger.error(f"[MCP] get_template_authoring_guide error: {e}")
-            return _json({"error": str(e)})
+        result = await tool_service.get_template_authoring_guide()
+        payload = result.payload if isinstance(result.payload, dict) else {}
+        if payload.get("error"):
+            logger.warning(f"[MCP] get_template_authoring_guide → {payload['error']}")
+        return _serialize(result)
 
     @mcp.tool()
     async def upload_image(source: str) -> str:
@@ -226,14 +185,9 @@ def create_mcp_server(client: ComfyUIClient | None = None) -> FastMCP:
                 - Base64 data URL (e.g. 'data:image/png;base64,iVBOR...')
         """
         logger.info(f"[MCP] upload_image(source={source[:80]}...)")
-        try:
-            result = await template_manager.upload_image_source(source, client=client)
-            formatted = _format_upload_result(result)
-            logger.info(f"[MCP] upload_image → {formatted}")
-            return _json(formatted)
-        except Exception as e:
-            logger.error(f"[MCP] upload_image error: {e}")
-            return _json({"error": str(e), "tip": _UPLOAD_IMAGE_TIP})
+        result = await tool_service.upload_image(source, client=client)
+        logger.info(f"[MCP] upload_image → {result.payload}")
+        return _serialize(result)
 
     @mcp.tool()
     async def list_models(folder: str = "", keywords: str = "") -> str:
@@ -250,21 +204,16 @@ def create_mcp_server(client: ComfyUIClient | None = None) -> FastMCP:
         """
         folder = folder.strip().strip("/")
         logger.info(f"[MCP] list_models(folder={folder!r}, keywords={keywords!r})")
-        try:
-            if not folder:
-                folders = await client.list_model_folders()
-                logger.info(f"[MCP] list_models → {len(folders)} folders")
-                return _json({"folders": folders})
-            models = await client.list_models(folder)
-            if keywords:
-                models = _filter_models(models, keywords)
-                logger.info(f"[MCP] list_models → {len(models)} models in {folder} (filtered by {keywords!r})")
-            else:
-                logger.info(f"[MCP] list_models → {len(models)} models in {folder}")
-            return _json({"folder": folder, "models": models})
-        except Exception as e:
-            logger.error(f"[MCP] list_models error: {e}")
-            return _json({"error": str(e), "folder": folder})
+        result = await tool_service.list_models(folder, keywords, client=client)
+        payload = result.payload if isinstance(result.payload, dict) else {}
+        if payload.get("folders") is not None:
+            logger.info(f"[MCP] list_models → {len(payload['folders'])} folders")
+        elif payload.get("models") is not None:
+            suffix = f" (filtered by {keywords!r})" if keywords else ""
+            logger.info(f"[MCP] list_models → {len(payload['models'])} models in {folder}{suffix}")
+        elif payload.get("error"):
+            logger.error(f"[MCP] list_models error: {payload['error']}")
+        return _serialize(result)
 
     @mcp.tool()
     async def run_template(
@@ -290,25 +239,13 @@ def create_mcp_server(client: ComfyUIClient | None = None) -> FastMCP:
         logger.info(
             f"[MCP] run_template(name={name!r}, params={params}, wait={wait}, timeout={effective_timeout})"
         )
-        try:
-            parameters = json.loads(params)
-        except json.JSONDecodeError as e:
-            logger.error(f"[MCP] run_template → invalid JSON: {e}")
-            return _json({"error": f"Invalid params JSON: {e}"})
-        try:
-            result = await template_manager.execute_template(
-                name,
-                parameters,
-                wait=wait,
-                timeout=effective_timeout,
-                template_token=template_token,
-                enforce_template_token=True,
-            )
-            logger.info(f"[MCP] run_template → {result.get('status', 'unknown')}")
-            return _format_template_result(result)
-        except Exception as e:
-            logger.error(f"[MCP] run_template error: {e}")
-            return _json({"error": str(e)})
+        result = await tool_service.run_template(name, params, wait=wait, template_token=template_token)
+        payload = result.payload if isinstance(result.payload, dict) else {}
+        if payload.get("error") and payload.get("status") not in {"timeout"}:
+            logger.error(f"[MCP] run_template → {payload['error']}")
+        else:
+            logger.info(f"[MCP] run_template → {payload.get('status', 'unknown')}")
+        return _serialize(result)
 
     @mcp.tool()
     async def run_templates(pipeline: str, timeout_per_step: float | None = None) -> str:
@@ -336,19 +273,13 @@ def create_mcp_server(client: ComfyUIClient | None = None) -> FastMCP:
             else config.get_run_template_timeout()
         )
         logger.info(f"[MCP] run_templates(timeout_per_step={effective_timeout})")
-        try:
-            pipeline_data = json.loads(pipeline)
-        except json.JSONDecodeError as e:
-            logger.error(f"[MCP] run_templates → invalid JSON: {e}")
-            return _json({"error": f"Invalid pipeline JSON: {e}"})
-
-        try:
-            result = await template_manager.run_templates(pipeline_data, timeout_per_step=effective_timeout)
-            logger.info(f"[MCP] run_templates → {result.get('status', 'unknown')}")
-            return _json(result)
-        except Exception as e:
-            logger.error(f"[MCP] run_templates error: {e}")
-            return _json({"error": str(e)})
+        result = await tool_service.run_templates(pipeline, timeout_per_step=timeout_per_step)
+        payload = result.payload if isinstance(result.payload, dict) else {}
+        if payload.get("error") and payload.get("status") != "failed":
+            logger.error(f"[MCP] run_templates → {payload['error']}")
+        else:
+            logger.info(f"[MCP] run_templates → {payload.get('status', 'unknown')}")
+        return _serialize(result)
 
     @mcp.tool()
     async def get_template_result(name: str, run_id: str, wait: bool = False, timeout: float | None = None) -> str:
@@ -365,25 +296,13 @@ def create_mcp_server(client: ComfyUIClient | None = None) -> FastMCP:
         """
         effective_timeout = timeout if timeout is not None else config.get_run_template_timeout()
         logger.info(f"[MCP] get_template_result(name={name!r}, run_id={run_id!r}, wait={wait}, timeout={effective_timeout})")
-        try:
-            template = template_manager.get_template(name)
-            if not template:
-                return _json({"error": f"Template '{name}' not found"})
-            if template_manager.is_template_disabled(template):
-                return _json({"error": f"Template '{name}' is disabled"})
-            outputs = template.get("outputs", {})
-            result = await template_manager.get_template_outputs(
-                run_id,
-                outputs,
-                wait=wait,
-                timeout=effective_timeout,
-                template_name=name,
-            )
-            logger.info(f"[MCP] get_template_result → {result.get('status', 'unknown')}")
-            return _format_template_result(result)
-        except Exception as e:
-            logger.error(f"[MCP] get_template_result error: {e}")
-            return _json({"error": str(e)})
+        result = await tool_service.get_template_result(name, run_id, wait=wait, timeout=timeout)
+        payload = result.payload if isinstance(result.payload, dict) else {}
+        if payload.get("error") and payload.get("status") not in {"timeout"}:
+            logger.error(f"[MCP] get_template_result → {payload['error']}")
+        else:
+            logger.info(f"[MCP] get_template_result → {payload.get('status', 'unknown')}")
+        return _serialize(result)
 
     # ── Resources ───────────────────────────────────────────
 

@@ -347,6 +347,8 @@ def build_public_execution_result(result: dict) -> dict:
     if result.get("continue_hint"):
         payload["continue_hint"] = result["continue_hint"]
     for field in (
+        "details",
+        "comfyui_error",
         "error_code",
         "recovery",
         "template_token_remaining_uses",
@@ -920,12 +922,16 @@ async def run_templates(pipeline: dict, timeout_per_step: float = 300) -> dict:
         }
         if result.get("error"):
             completed_steps.append(step_record)
-            return {
+            failed = {
                 "status": "failed",
                 "failed_step": step_id,
                 "error": result["error"],
                 "steps": completed_steps,
             }
+            for field in ("details", "comfyui_error"):
+                if result.get(field) is not None:
+                    failed[field] = result[field]
+            return failed
 
         prompt_id = result.get("prompt_id", "")
         step_results[step_id] = _mcp_outputs_cache.get(prompt_id, {})
@@ -1164,6 +1170,135 @@ async def _enforce_queue_capacity(client) -> dict | None:
     return None
 
 
+def _iter_history_messages(status: dict):
+    """Yield ``(event_type, event_data)`` pairs from a history status payload."""
+    messages = status.get("messages") if isinstance(status, dict) else None
+    if not isinstance(messages, list):
+        return
+    for item in messages:
+        if isinstance(item, (list, tuple)) and len(item) >= 2:
+            yield str(item[0]), item[1]
+        elif isinstance(item, dict):
+            yield str(item.get("type") or item.get("event") or ""), item.get("data")
+
+
+def _format_execution_error(status: dict, prompt_id: str) -> dict:
+    """Build a failed result that preserves ComfyUI's complete error payload.
+
+    ComfyUI reports node-level failures in ``history[prompt_id]["status"]["messages"]``
+    as ``["execution_error", {node_id, node_type, exception_type,
+    exception_message, traceback, ...}]``. Keep both a readable summary and the
+    full original payload (messages, tracebacks, node inputs/outputs).
+    """
+    messages = status.get("messages", []) if isinstance(status, dict) else []
+    errors = []
+    for event_type, data in _iter_history_messages(status):
+        if event_type in ("execution_error", "execution_interrupted"):
+            entry = {"event": event_type}
+            if isinstance(data, dict):
+                entry.update(data)
+            errors.append(entry)
+
+    error_text = "Execution failed"
+    if errors:
+        first = errors[0]
+        event = first.get("event")
+        node_id = first.get("node_id")
+        node_type = first.get("node_type")
+        location = ""
+        if node_id:
+            location = f" at node {node_id}"
+            if node_type:
+                location += f" ({node_type})"
+        if event == "execution_interrupted":
+            error_text = f"ComfyUI execution interrupted{location}"
+        else:
+            label = first.get("exception_type") or "Error"
+            detail = str(first.get("exception_message") or "").strip() or "no exception message"
+            error_text = f"ComfyUI execution failed{location}: {label}: {detail}"
+
+    return {
+        "status": "failed",
+        "error": error_text,
+        "prompt_id": prompt_id,
+        "details": messages,
+        "comfyui_error": {
+            "prompt_id": prompt_id,
+            "status_str": status.get("status_str") if isinstance(status, dict) else None,
+            "completed": status.get("completed") if isinstance(status, dict) else None,
+            "errors": errors,
+            "messages": messages,
+        },
+    }
+
+
+def _format_prompt_rejection(status_code: int, body) -> dict:
+    """Build a failed result preserving ComfyUI's /prompt rejection payload.
+
+    ComfyUI responds to invalid prompts with ``{"error": {...}, "node_errors":
+    {node_id: {"class_type": ..., "errors": [...]}}}``. Surface the error type,
+    message and every node error, and keep the raw body for callers.
+    """
+    error_obj = body.get("error") if isinstance(body, dict) else body
+    error_type = None
+    message = ""
+    details = ""
+    if isinstance(error_obj, dict):
+        error_type = error_obj.get("type")
+        message = str(error_obj.get("message") or "").strip()
+        details = str(error_obj.get("details") or "").strip()
+    elif error_obj:
+        message = str(error_obj).strip()
+
+    node_errors = body.get("node_errors") if isinstance(body, dict) else None
+    node_lines = []
+    if isinstance(node_errors, dict):
+        for node_id, info in node_errors.items():
+            if not isinstance(info, dict):
+                node_lines.append(f"node {node_id}: {info}")
+                continue
+            class_type = info.get("class_type") or ""
+            label = f"node {node_id}"
+            if class_type:
+                label += f" ({class_type})"
+            err_list = info.get("errors")
+            if isinstance(err_list, list) and err_list:
+                for err in err_list:
+                    if not isinstance(err, dict):
+                        node_lines.append(f"{label}: {err}")
+                        continue
+                    err_msg = str(err.get("message") or "").strip() or "error"
+                    err_details = str(err.get("details") or "").strip()
+                    line = f"{label}: {err_msg}"
+                    if err_details:
+                        line += f" - {err_details}"
+                    node_lines.append(line)
+            else:
+                node_lines.append(f"{label}: {json.dumps(info, ensure_ascii=False)}")
+
+    headline = f"ComfyUI rejected the prompt (HTTP {status_code})"
+    if error_type:
+        headline += f" [{error_type}]"
+    segments = [headline]
+    if message:
+        segments.append(message)
+    if details:
+        segments.append(details)
+    segments.extend(node_lines)
+
+    comfyui_error = {
+        "http_status": status_code,
+        "error": error_obj,
+        "node_errors": node_errors,
+    }
+    return {
+        "status": "failed",
+        "error": " - ".join(segments),
+        "details": body,
+        "comfyui_error": comfyui_error,
+    }
+
+
 async def _wait_for_result(
     prompt_id: str,
     outputs: dict,
@@ -1186,9 +1321,8 @@ async def _wait_for_result(
                 status = entry.get("status", {})
                 if status.get("completed", False):
                     return _extract_outputs(entry, outputs, prompt_id)
-                if status.get("status_str") == "error":
-                    return {"error": "Execution failed", "prompt_id": prompt_id,
-                            "details": status.get("messages", [])}
+                if status.get("status_str") == "error" or status.get("status_str") == "interrupted":
+                    return _format_execution_error(status, prompt_id)
             elif elapsed >= 3.0 and not checked_queue:
                 # After 3s, check if the prompt is in the queue.
                 checked_queue = True
@@ -1582,7 +1716,7 @@ async def execute_template(
         except Exception:
             error_body = e.response.text
         logger.error(f"[Template] ComfyUI rejected prompt ({e.response.status_code}): {error_body}")
-        return {"error": f"ComfyUI error ({e.response.status_code})", "details": error_body}
+        return _format_prompt_rejection(e.response.status_code, error_body)
     except Exception:
         template_token_store.release(template_token, token_reservation)
         raise
@@ -1591,7 +1725,8 @@ async def execute_template(
     if not prompt_id:
         template_token_store.release(template_token, token_reservation)
         logger.error(f"[Template] Failed to queue prompt: {result}")
-        return {"error": "Failed to queue prompt", "details": result}
+        return {"status": "failed", "error": "Failed to queue prompt",
+                "details": result, "comfyui_error": result}
 
     token_result = {}
     if token_required and template_token and token_reservation:
@@ -1647,6 +1782,8 @@ async def get_template_outputs(
 
     entry = history[prompt_id]
     status = entry.get("status", {})
+    if status.get("status_str") in ("error", "interrupted"):
+        return _format_execution_error(status, prompt_id)
     if not status.get("completed", False):
         return {"status": "running", "prompt_id": prompt_id}
 

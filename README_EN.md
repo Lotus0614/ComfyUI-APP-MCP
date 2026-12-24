@@ -2,7 +2,7 @@
 
 [中文](./README.md) | [English](./README_EN.md)
 
-Wrap ComfyUI workflows as MCP tools, so AI assistants can discover templates, run workflows, chain multi-step generation, and handle media outputs without understanding the underlying node graph. The plugin ships its own template binding panel and no longer depends on ComfyUI App Mode.
+Wrap ComfyUI workflows as MCP tools, so AI assistants can discover templates, run workflows, chain multi-step generation, and handle media outputs without understanding the underlying node graph. The plugin ships its own template binding panel: pick a workflow, tick the inputs/outputs to expose, and save.
 
 If you find a bug or want a feature, join the group `1082160486` or open an issue.
 
@@ -34,7 +34,7 @@ If you find a bug or want a feature, join the group `1082160486` or open an issu
      .\python_embeded\python.exe -m pip install -r .\ComfyUI\custom_nodes\ComfyUI-APP-MCP\requirements.txt
      ```
 
-2. Start or restart ComfyUI. Legacy templates and legacy settings are migrated automatically on startup (see "Upgrade Migration" below).
+2. Start or restart ComfyUI.
 3. Save the workflow you want to expose in ComfyUI. Optional: add `MarkdownNote` nodes as template source material; new templates are prefilled from them:
    - note titled `title` → template title
    - note titled `description` → template description
@@ -100,9 +100,11 @@ For LAN or remote access, replace `127.0.0.1` with the actual ComfyUI/MCP host. 
 
 See [Tool Reference](./docs/en/tools.md) for full parameters, return formats, and examples.
 
+The same tools are also available over HTTP at `/mcp-server/api/tools/{tool}` (read-only tools have GET aliases), with identical behavior to the MCP tools. See [HTTP Tool API](./docs/en/http.md).
+
 ## Frontend Management
 
-Click the plugin icon in the top toolbar to open the management panel (nothing lives in ComfyUI Settings anymore):
+Click the plugin icon in the top toolbar to open the management panel, where all template management and runtime settings live:
 
 - **Template List**: search, new from workflow, edit, regenerate API prompt, enable/disable, delete
 - **Template Editor**:
@@ -110,12 +112,12 @@ Click the plugin icon in the top toolbar to open the management panel (nothing l
   - Input Bindings: search nodes and tick widgets, set public names and defaults
   - Output Bindings: tick output nodes and name them
   - Template Docs: multiple Markdown sections
-- **Settings**: run timeout, max concurrency, template token toggle/uses/lifetime, enable update-template-doc, expose authoring-guide tool, embed workflow metadata in images
+- **Settings**: run timeout, max concurrency, template token toggle/uses/lifetime, enable update-template-doc, expose authoring-guide tool, embed workflow metadata in images, HTTP tool API toggle and token
 - **Maintenance**: clear the upload cache
 
 ### How Templates and Settings Are Stored
 
-- Bindings anchor on `(api_key, widget)` in the API prompt; the API prompt is generated in the browser by `app.graphToPrompt()`, so ComfyUI UI workflow formats are no longer parsed. The UI workflow is stored opaquely only for image metadata and never has runtime values injected.
+- Bindings anchor on `(api_key, widget)` in the API prompt; the API prompt is generated in the browser by `app.graphToPrompt()`, so ComfyUI UI workflow formats are never parsed. The UI workflow is stored opaquely only for image metadata and does not take part in parameter injection.
 - Template files live in `templates/<name>.json` inside the plugin directory with `schema_version: 2`:
 
     ```json
@@ -137,16 +139,8 @@ Click the plugin icon in the top toolbar to open the management panel (nothing l
     }
     ```
 
-- Template docs live in the template JSON `docs` field; the runtime no longer reads `MarkdownNote` nodes, and editing docs never rewrites the user's ComfyUI workflow files.
+- Template docs live in the template JSON `docs` field and are read directly at runtime. `MarkdownNote` nodes are only prefill material when creating a template; editing docs never rewrites the user's ComfyUI workflow files.
 - Runtime settings are stored in `mcp_settings.json` in the plugin directory (override with `MCP_SETTINGS_FILE`) and are persisted immediately when changed in the panel's Settings page.
-
-### Upgrade Migration
-
-An idempotent migration runs automatically on startup:
-
-- Legacy templates (missing `schema_version` or version < 2) are upgraded to v2: input/output types become the 5 basic types with `widget_type` preserved, `seed` inputs get `auto_random`, named `MarkdownNote` docs (other than `title`/`description`) are imported into `docs`, and legacy binding fields are dropped. Legacy templates keep working without re-binding.
-- If the plugin's own `mcp_settings.json` does not exist yet, legacy `MCPServer.*` values are imported once from ComfyUI `user/default/comfy.settings.json`; existing plugin settings are never overwritten.
-- Migration failures are logged and never block startup.
 
 See [Tool Reference: Frontend Management](./docs/en/tools.md#comfyui-frontend-management) for details.
 
@@ -155,10 +149,11 @@ See [Tool Reference: Frontend Management](./docs/en/tools.md#comfyui-frontend-ma
 | Doc | Content |
 | --- | --- |
 | [Tool Reference](./docs/en/tools.md) | MCP tool parameters, return formats, template chaining, uploads, model lookup, frontend management |
+| [HTTP Tool API](./docs/en/http.md) | HTTP endpoints mirroring the MCP tools, auth, status codes, curl examples, HTTP tool toggles |
 | [Standalone and Remote Access](./docs/en/standalone.md) | Environment variables, standalone config, media proxy, client setup |
 | [Troubleshooting](./docs/en/troubleshooting.md) | Empty templates, empty outputs, image inputs, remote access, logs |
 | [Development Notes](./docs/en/development.md) | Code layout, testing guidance, development commands |
-| [Data Flow](./data-flow.md) | Template creation, execution, and migration data flow |
+| [Data Flow](./data-flow.md) | Template creation, execution, and HTTP tool data flow |
 | [Documentation Index](./docs/README.md) | Chinese and English doc entry points |
 
 ## Most Common Issues

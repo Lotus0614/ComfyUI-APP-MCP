@@ -97,7 +97,33 @@ AI 客户端 -> MCP 工具 (server.py)
                 └─ 返回公共结果 + @{result://...} / @{step://...} 引用
 ```
 
-## 四、设置读写
+## 四、HTTP 工具接口（与 MCP 等效）
+
+```
+HTTP 客户端
+   POST /mcp-server/api/tools/{tool}        所有工具（body 为 JSON 参数对象）
+   GET  /mcp-server/api/tools/{read_tool}   只读工具别名（query 参数）
+        │
+        ▼
+routes.py _handle_http_tool
+   ├─ 检查 http_tools_enabled    关闭 -> 404
+   ├─ 检查 http_tools_token      非空时要求 Authorization: Bearer（不匹配 -> 401）
+   ├─ GET 仅允许 tool_service.READ_ONLY_TOOLS（否则 405）
+   ├─ 解析 JSON body / query -> arguments
+   └─ tool_service.call_tool(tool, arguments)
+          ├─ 校验工具名、未知/缺失参数、参数类型（失败 -> 400）
+          └─ 调用对应工具实现（与 server.py MCP 工具共用同一函数）
+               ├─ 正常：payload + 200
+               ├─ 超时：public result status=timeout + run_id，仍为 200
+               └─ 错误：{"error": ...} + 400/403/404/429/500/502
+        │
+        ▼
+ToolResult -> JSON 响应（编写指南返回 text/markdown）
+```
+
+MCP 与 HTTP 的关系：`server.py` 的每个 `@mcp.tool()` 只是把参数转给 `tool_service` 再序列化结果；HTTP 路由则把 `ToolResult` 按原状态码返回，两边行为一致。
+
+## 五、设置读写
 
 ```
 弹窗「设置」页
@@ -108,7 +134,7 @@ AI 客户端 -> MCP 工具 (server.py)
    └─ 关闭时 server.py 的 list_tools handler 动态过滤 get_template_authoring_guide
 ```
 
-## 五、启动迁移（migration.py）
+## 六、启动迁移（migration.py）
 
 ```
 插件 comfy_entrypoint() / standalone.main()

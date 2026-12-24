@@ -2,7 +2,7 @@
 
 [中文](./README.md) | [English](./README_EN.md)
 
-把 ComfyUI 工作流包装成 MCP 工具，让 AI 助手可以像调用普通工具一样查询模板、执行工作流、串联多步生成，并处理图片等媒体结果。插件自带模板绑定界面，不依赖 ComfyUI App Mode。
+把 ComfyUI 工作流包装成 MCP 工具，让 AI 助手可以像调用普通工具一样查询模板、执行工作流、串联多步生成，并处理图片等媒体结果。插件自带模板绑定界面，直接选择工作流并勾选输入输出即可完成配置。
 
 如果有 BUG 或想要的功能，可以加群 `1082160486` 或提 issue。
 
@@ -33,7 +33,7 @@
         .\python_embeded\python.exe -m pip install -r .\ComfyUI\custom_nodes\ComfyUI-APP-MCP\requirements.txt
         ```
 
-2. 启动或重启 ComfyUI。启动时会自动迁移旧版本模板与旧设置（详见下文「升级迁移」）。
+2. 启动或重启 ComfyUI。
 3. 在 ComfyUI 中保存好要暴露的工作流。可选：在工作流里放置 `MarkdownNote` 节点作为模板素材，新建模板时会自动预填：
     - 标题为 `title` 的节点 → 模板标题
     - 标题为 `description` 的节点 → 模板描述
@@ -99,9 +99,11 @@ http://127.0.0.1:8189/mcp
 
 完整参数、返回结构和示例见 [工具参考](./docs/zh/tools.md)。
 
+同一套工具也提供 HTTP 接口：`/mcp-server/api/tools/{tool}`（只读工具支持 GET 别名），调用效果与 MCP 工具一致，详见 [HTTP 工具接口](./docs/zh/http.md)。
+
 ## 前端管理
 
-点击顶部工具栏的插件图标即可打开管理弹窗（所有设置都不再放在 ComfyUI Settings 面板中）：
+点击顶部工具栏的插件图标即可打开管理弹窗，所有模板管理与运行设置都在弹窗内完成：
 
 - **模板列表**：搜索、从工作流新建、编辑、重新生成 API Prompt、启用/禁用、删除
 - **模板编辑器**：
@@ -109,12 +111,12 @@ http://127.0.0.1:8189/mcp
     - 输入绑定：按节点搜索并勾选控件，设置对外名称和默认值
     - 输出绑定：勾选输出节点并命名
     - 模板文档：多份 Markdown 文档
-- **设置**：运行超时、最大并发、模板令牌开关/次数/有效期、启用更新模板文档、暴露模板编写指南工具、图片嵌入工作流元数据
+- **设置**：运行超时、最大并发、模板令牌开关/次数/有效期、启用更新模板文档、暴露模板编写指南工具、图片嵌入工作流元数据、HTTP 工具接口开关与令牌
 - **维护**：清空上传图片缓存
 
 ### 模板与设置如何保存
 
-- 绑定锚点是 API Prompt 的 `(api_key, widget)`；API Prompt 由浏览器端 `app.graphToPrompt()` 生成，不再解析 ComfyUI UI 工作流格式。UI 工作流只作为不透明数据保存在模板里，用于图片元数据，不再写入运行参数。
+- 绑定锚点是 API Prompt 的 `(api_key, widget)`；API Prompt 由浏览器端 `app.graphToPrompt()` 生成，不解析 ComfyUI UI 工作流格式。UI 工作流只作为不透明数据保存在模板里，仅用于图片元数据，不参与参数注入。
 - 模板文件位于插件目录的 `templates/<模板名>.json`，使用 `schema_version: 2`：
 
     ```json
@@ -136,16 +138,8 @@ http://127.0.0.1:8189/mcp
     }
     ```
 
-- 模板文档保存在模板 JSON 的 `docs` 字段中；运行时不再读取 `MarkdownNote`，修改文档也不会回写用户的 ComfyUI 工作流文件。
+- 模板文档保存在模板 JSON 的 `docs` 字段中，运行时直接从 `docs` 读取；`MarkdownNote` 只在新建模板时作为预填素材，修改文档不会回写用户的 ComfyUI 工作流文件。
 - 运行设置保存在插件目录的 `mcp_settings.json`（可用 `MCP_SETTINGS_FILE` 指定其他路径），在弹窗的「设置」里修改会立即持久化。
-
-### 升级迁移
-
-插件启动时自动执行一次幂等迁移，不需要手动操作：
-
-- 旧版模板（没有 `schema_version` 或版本小于 2）会升级为 v2：输入/输出类型转为基础类型并保留 `widget_type`，名为 `seed` 的输入标记 `auto_random`，工作流里非 `title`/`description` 的 `MarkdownNote` 导入到 `docs`，旧绑定字段清理掉。旧模板可以继续直接运行，不需要重新绑定。
-- 如果插件自己的 `mcp_settings.json` 还不存在，会从 ComfyUI 的 `user/default/comfy.settings.json` 一次性导入旧的 `MCPServer.*` 设置项；已有设置文件时不会覆盖。
-- 迁移失败只记录日志，不会阻塞启动。
 
 更多说明见 [工具参考：前端管理](./docs/zh/tools.md#comfyui-前端管理)。
 
@@ -154,10 +148,11 @@ http://127.0.0.1:8189/mcp
 | 文档                                          | 内容                                                       |
 | --------------------------------------------- | ---------------------------------------------------------- |
 | [工具参考](./docs/zh/tools.md)                | MCP 工具参数、返回格式、模板串联、上传图片、模型查询、前端管理 |
+| [HTTP 工具接口](./docs/zh/http.md)            | 与 MCP 等效的 HTTP 接口、鉴权、状态码、curl 示例、HTTP 工具开关 |
 | [独立部署与远程访问](./docs/zh/standalone.md) | 环境变量、独立配置、媒体代理、客户端连接                   |
 | [故障排查](./docs/zh/troubleshooting.md)      | 模板为空、输出为空、图片输入、远程访问、日志               |
 | [开发说明](./docs/zh/development.md)          | 代码结构、测试建议、开发命令                               |
-| [数据流程](./data-flow.md)                    | 模板创建、执行与迁移的数据流                               |
+| [数据流程](./data-flow.md)                    | 模板创建、执行与 HTTP 调用的数据流                         |
 | [文档索引](./docs/README.md)                  | 中英文文档入口                                             |
 
 ## 最常见问题

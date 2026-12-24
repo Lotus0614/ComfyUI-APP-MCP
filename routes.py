@@ -1,6 +1,7 @@
 """ComfyUI HTTP routes for MCP template management (frontend API)."""
 
 import asyncio
+import hmac
 import json
 import logging
 from pathlib import Path
@@ -13,7 +14,7 @@ from aiohttp import web
 from server import PromptServer
 
 from .comfyui_client import ComfyUIClient, MCP_UPLOAD_SUBFOLDER
-from . import config, template_manager
+from . import config, template_manager, tool_service
 from .template_tokens import template_token_store
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,8 @@ def _setting_getters() -> dict[str, callable]:
         "template_token_max_uses": config.get_template_token_max_uses,
         "template_token_ttl_hours": config.get_template_token_ttl_hours,
         "template_authoring_guide_enabled": config.get_template_authoring_guide_enabled,
+        "http_tools_enabled": config.get_http_tools_enabled,
+        "http_tools_token": config.get_http_tools_token,
     }
 
 
@@ -44,6 +47,8 @@ def _setting_setters() -> dict[str, callable]:
         "template_token_max_uses": config.set_template_token_max_uses,
         "template_token_ttl_hours": config.set_template_token_ttl_hours,
         "template_authoring_guide_enabled": config.set_template_authoring_guide_enabled,
+        "http_tools_enabled": config.set_http_tools_enabled,
+        "http_tools_token": config.set_http_tools_token,
     }
 
 
@@ -131,10 +136,17 @@ def _coerce_setting_value(key: str, raw_value):
         "embed_workflow_metadata",
         "template_token_enabled",
         "template_authoring_guide_enabled",
+        "http_tools_enabled",
     }:
         if isinstance(raw_value, bool):
             return raw_value, None
         return str(raw_value).strip().lower() not in {"0", "false", "no", "off"}, None
+    if key == "http_tools_token":
+        if raw_value is None:
+            return "", None
+        if not isinstance(raw_value, str):
+            return None, "value must be a string"
+        return raw_value.strip(), None
     return raw_value, None
 
 
@@ -406,6 +418,85 @@ async def inspect_template_bindings(request):
     except Exception as e:
         logger.error(f"[MCP] inspect_template_bindings error: {e}")
         return web.json_response({"error": str(e)}, status=500)
+
+
+# ── HTTP tool API ────────────────────────────────────────
+# Exposes the same tools as MCP over HTTP. All behavior (validation, token
+# policy, queue limits, result shaping) comes from the shared tool_service.
+
+
+def _http_tools_auth_error(request: web.Request):
+    """Return an error response when HTTP tool access is disabled/unauthorized."""
+    if not config.get_http_tools_enabled():
+        return web.json_response({"error": "HTTP tool API is disabled"}, status=404)
+    expected = config.get_http_tools_token()
+    if expected:
+        header = request.headers.get("Authorization", "")
+        scheme, _, supplied = header.partition(" ")
+        if scheme.lower() != "bearer" or not hmac.compare_digest(supplied.strip(), expected):
+            response = web.json_response(
+                {"error": "Unauthorized. Provide Authorization: Bearer <token>."},
+                status=401,
+            )
+            response.headers["WWW-Authenticate"] = "Bearer"
+            return response
+    return None
+
+
+def _tool_result_response(result: tool_service.ToolResult) -> web.StreamResponse:
+    if result.content_type.startswith("text/") and isinstance(result.payload, str):
+        return web.Response(
+            text=result.payload,
+            status=result.status,
+            content_type=result.content_type,
+        )
+    return web.json_response(result.payload, status=result.status)
+
+
+async def _handle_http_tool(request: web.Request, tool: str) -> web.StreamResponse:
+    denied = _http_tools_auth_error(request)
+    if denied is not None:
+        return denied
+
+    if request.method == "GET":
+        if tool not in tool_service.READ_ONLY_TOOLS:
+            return web.json_response(
+                {"error": f"Tool '{tool}' requires POST"},
+                status=405,
+                headers={"Allow": "POST"},
+            )
+        arguments = dict(request.query)
+    else:
+        raw_body = await request.text()
+        if raw_body.strip():
+            try:
+                arguments = json.loads(raw_body)
+            except json.JSONDecodeError as e:
+                return web.json_response({"error": f"Invalid JSON body: {e}"}, status=400)
+            if not isinstance(arguments, dict):
+                return web.json_response({"error": "JSON body must be an object"}, status=400)
+        else:
+            arguments = {}
+
+    logger.info(f"[MCP HTTP] {request.method} /tools/{tool}")
+    try:
+        result = await tool_service.call_tool(
+            tool, arguments, client=tool_service.default_client()
+        )
+    except Exception as e:
+        logger.error(f"[MCP HTTP] /tools/{tool} error: {e}")
+        return web.json_response({"error": str(e)}, status=500)
+    return _tool_result_response(result)
+
+
+@PromptServer.instance.routes.post(f"{API_PREFIX}/tools/{{tool}}")
+async def http_tool_post(request):
+    return await _handle_http_tool(request, request.match_info["tool"])
+
+
+@PromptServer.instance.routes.get(f"{API_PREFIX}/tools/{{tool}}")
+async def http_tool_get(request):
+    return await _handle_http_tool(request, request.match_info["tool"])
 
 
 # ── MCP proxy ────────────────────────────────────────────
