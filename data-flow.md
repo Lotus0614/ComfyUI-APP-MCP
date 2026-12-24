@@ -1,354 +1,133 @@
 # ComfyUI MCP Server 数据流程
 
-## 一、创建模板阶段
+## 一、模板创建（浏览器端绑定 + 后端校验保存）
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                              前端 (index.js)                                 │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                             │
-│  用户点击 "Create from Workflow"                                             │
-│         │                                                                   │
-│         ▼                                                                   │
-│  ┌─────────────────────┐                                                    │
-│  │ GET /workflows/{name}│ ──→ 获取原始 workflow JSON                         │
-│  └─────────────────────┘                                                    │
-│         │                                                                   │
-│         ▼                                                                   │
-│  ┌─────────────────────────────────────────────────────┐                    │
-│  │ generateApiPrompt(workflow)                          │                    │
-│  │   1. 保存当前画布状态 (app.graph.serialize())         │                    │
-│  │   2. app.graph.configure(workflow) ← 配置到画布       │                    │
-│  │   3. app.graphToPrompt()          ← 前端转换          │                    │
-│  │   4. 恢复原始画布状态                                  │                    │
-│  │                                                      │                    │
-│  │   返回: { output: api_prompt }                        │                    │
-│  └─────────────────────────────────────────────────────┘                    │
-│         │                                                                   │
-│         ▼                                                                   │
-│  ┌─────────────────────────────────────────────────────┐                    │
-│  │ POST /templates                                      │                    │
-│  │ {                                                    │                    │
-│  │   name: "anima mcp.app",                             │                    │
-│  │   workflow: { nodes, links, extra, ... },             │                    │
-│  │   api_prompt: { "19": { class_type, inputs }, ... }   │                    │
-│  │ }                                                    │                    │
-│  └─────────────────────────────────────────────────────┘                    │
-│                                                                             │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                            后端 (routes.py)                                  │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                             │
-│  create_template(request)                                                   │
-│         │                                                                   │
-│         ▼                                                                   │
-│  ┌─────────────────────────────────────────────────────┐                    │
-│  │ save_template(name, workflow, api_prompt=api_prompt)  │                    │
-│  └─────────────────────────────────────────────────────┘                    │
-│                                                                             │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                        后端 (template_manager.py)                            │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                             │
-│  save_template(name, workflow, api_prompt)                                  │
-│         │                                                                   │
-│         ▼                                                                   │
-│  ┌─────────────────────────────────────────────────────┐                    │
-│  │ extract_template_info(workflow)                       │                    │
-│  │   ├─ _extract_title_and_description()                 │                    │
-│  │   │    └─ 从 MarkdownNote 节点提取 title/description   │                    │
-│  │   ├─ _extract_inputs(workflow, node_defs)             │                    │
-│  │   │    └─ 从 linearData.inputs 提取输入参数            │                    │
-│  │   │         ├─ 遍历 node.inputs 查找 widget            │                    │
-│  │   │         └─ fallback: 查找 hidden inputs            │                    │
-│  │   └─ _detect_output_nodes(workflow)                   │                    │
-│  │        └─ 从 linearData.outputs 或终端节点提取输出      │                    │
-│  └─────────────────────────────────────────────────────┘                    │
-│         │                                                                   │
-│         ▼                                                                   │
-│  ┌─────────────────────────────────────────────────────┐                    │
-│  │ 构建 template 对象                                    │                    │
-│  │ {                                                    │                    │
-│  │   name: "anima mcp.app",                             │                    │
-│  │   title: "二次元风格文生图模板",                         │                    │
-│  │   description: "...",                                 │                    │
-│  │   disabled: false,                                    │                    │
-│  │   workflow: { ... },           ← 原始工作流（用于编辑） │                    │
-│  │   api_prompt: { ... },         ← 预转换 API 格式       │                    │
-│  │   inputs: {                   ← 提取的输入参数定义      │                    │
-│  │     "提示词": { node_id: 124, widget: "text_3", ... }, │                    │
-│  │     "lora_loader_data": { node_id: 128, ... },        │                    │
-│  │     ...                                               │                    │
-│  │   },                                                  │                    │
-│  │   outputs: {                  ← 提取的输出定义          │                    │
-│  │     "输出图片_122_output": { node_id: 122, ... },      │                    │
-│  │     ...                                               │                    │
-│  │   }                                                   │                    │
-│  │ }                                                    │                    │
-│  └─────────────────────────────────────────────────────┘                    │
-│         │                                                                   │
-│         ▼                                                                   │
-│  ┌─────────────────────────────────────────────────────┐                    │
-│  │ 写入 JSON 文件                                        │                    │
-│  │ templates/anima mcp.app.json                         │                    │
-│  └─────────────────────────────────────────────────────┘                    │
-│                                                                             │
-└─────────────────────────────────────────────────────────────────────────────┘
+用户点击顶部工具栏插件图标 -> 弹窗「模板」-> + 从工作流新建
+        │
+        ▼
+┌──────────────────────── 前端 (js/ui/TemplateList.js) ────────────────────────┐
+│ GET  /mcp-server/api/workflows          列出 ComfyUI 已保存的工作流            │
+│ GET  /mcp-server/api/workflows/{name}   读取选中工作流 JSON                    │
+│                                                                              │
+│ extractWorkflowDefaults(workflow)                                            │
+│   └─ 读取 MarkdownNote：title -> 标题，description -> 描述，其他 -> docs      │
+│                                                                              │
+│ generateApiPrompt(workflow)                                                  │
+│   1. app.graph.serialize()  保存当前画布                                     │
+│   2. app.graph.configure(workflow)                                           │
+│   3. app.graphToPrompt()    由 ComfyUI 前端转换成 API 格式 prompt              │
+│   4. 恢复画布，得到 api_prompt                                                │
+│                                                                              │
+│ POST /mcp-server/api/templates/inspect { api_prompt }                        │
+└──────────────────────────────────────────────────────────────────────────────┘
+        │
+        ▼
+┌──────────────────────── 后端 (routes.py + template_manager.py) ──────────────┐
+│ inspect_template_bindings                                                    │
+│   └─ build_binding_catalog(api_prompt, object_info)                          │
+│        ├─ 遍历 api_prompt 节点（子图 key 形如 "150:124"，已是扁平化结果）     │
+│        ├─ 用 /object_info 判断每个控件类型、默认值、min/max/options          │
+│        ├─ 跳过 [api_key, slot] 形式的连接值                                  │
+│        └─ 输出节点目录：nodes[{api_key, class_type, title, widgets, outputs}] │
+└──────────────────────────────────────────────────────────────────────────────┘
+        │
+        ▼
+┌──────────────────────── 前端 (js/ui/TemplateEditor.js) ──────────────────────┐
+│ 用户在绑定编辑器里：                                                          │
+│   ├─ 基本信息：模板名、标题、描述                                             │
+│   ├─ 输入绑定：勾选 (api_key, widget)，设置对外名称、默认值                    │
+│   │    └─ 类型自动推断为 string/number/boolean/object/array，保留 widget_type │
+│   │    └─ 控件/名称为 seed 时标记 auto_random                                 │
+│   ├─ 输出绑定：勾选输出节点并命名                                             │
+│   └─ 模板文档：多份 Markdown（docs）                                          │
+│                                                                              │
+│ POST /mcp-server/api/templates（新建）或 PUT /templates/{name}（更新）        │
+│   { name, title, description, docs, inputs, outputs, api_prompt, workflow }  │
+└──────────────────────────────────────────────────────────────────────────────┘
+        │
+        ▼
+┌──────────────────────── 后端 (template_manager.save_template) ───────────────┐
+│ _normalize_inputs / _normalize_outputs / _normalize_docs                     │
+│ _apply_input_defaults(api_prompt, inputs)  把输入默认值同步进 api_prompt     │
+│ 写出 templates/<safe_name>.json                                              │
+│   { schema_version: 2, name, title, description, disabled, docs,             │
+│     api_prompt, inputs, outputs, workflow? }                                 │
+└──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-## 二、存储格式
+说明：
 
-```json
-{
-  "name": "anima mcp.app",
-  "title": "二次元风格文生图模板",
-  "description": "...",
-  "disabled": false,
+- 绑定坐标只有 `(api_key, widget)`；`workflow` 只作为不透明原始数据保存（用于图片元数据），不参与解析，也不会被写回 ComfyUI 用户工作流文件。
+- 模板 JSON 每次请求都从磁盘读取，修改文件不需要重启。
 
-  "workflow": {
-    // 原始工作流（前端编辑用）
-    "nodes": [ ... ],
-    "links": [ ... ],
-    "extra": { "linearData": { ... } }
-  },
-
-  "api_prompt": {
-    // 预转换的 API 格式（执行用）
-    "19": {
-      "class_type": "KSampler",
-      "inputs": {
-        "model": ["128", 0],          // 连接引用 [源节点id, 输出索引]
-        "seed": 589352040529576,       // widget 值
-        "steps": 15,
-        "cfg": 2.0
-      }
-    },
-    "128": {
-      "class_type": "ZmlPowerLoraLoader",
-      "inputs": {
-        "model": ["44", 0],
-        "clip": ["45", 0],
-        "lora_loader_data": "{\"entries\":[]}",  // hidden input
-        "lora_names_hidden": ""
-      }
-    }
-  },
-
-  "inputs": {
-    // 输入参数定义
-    "提示词": {
-      "node_id": 124,
-      "widget": "text_3",
-      "type": "STRING",
-      "default": "1girl."
-    },
-    "lora_loader_data": {
-      "node_id": 128,
-      "widget": "lora_loader_data",
-      "type": "STRING",
-      "default": "{\"entries\":[]}"
-    },
-    "width": { "node_id": 110, "widget": "width", "type": "INT", "default": 1024 }
-  },
-
-  "outputs": {
-    // 输出定义
-    "最终提示词_119_STRING": { "node_id": 119, "type": "text", ... },
-    "输出图片_122_output": { "node_id": 122, "type": "unknown", ... }
-  }
-}
-```
-
-## 三、运行时执行阶段
+## 二、工作流变更后重新生成 API Prompt
 
 ```
-用户调用: run_template("anima mcp.app", {"提示词": "a cute cat", "lora_loader_data": "..."})
-                    │
-                    ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                      execute_template() 执行流程                              │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                             │
-│  ① 加载模板                                                                  │
-│     template = get_template("anima mcp.app")                                │
-│         │                                                                   │
-│         ▼                                                                   │
-│  ② 验证模板                                                                  │
-│     ├─ 模板是否存在？                                                          │
-│     └─ 模板是否禁用？                                                          │
-│         │                                                                   │
-│         ▼                                                                   │
-│  ③ 内联解析 @{ref}（参数里若有引用）                                            │
-│     params = {"提示词": "a cat @{step://gen/描述/0}"}                         │
-│         │                                                                   │
-│         ▼                                                                   │
-│     _apply_inline_refs(params, step_results)                                 │
-│       ├─ step://   → 从 step_results 取上游输出                               │
-│       ├─ result:// → 从 mcp_outputs_cache 或历史取上游输出                     │
-│       ├─ image 类型：下载 → 重传到 input 目录                                  │
-│       └─ 文字原样替换；图片返回文件名                                          │
-│         │                                                                   │
-│         ▼                                                                   │
-│  ④ 注入参数到 API prompt                                                      │
-│     api_prompt_data = template["api_prompt"]                                 │
-│         │                                                                   │
-│         ▼                                                                   │
-│     _inject_widget_values(api_prompt_data, inputs, params)                   │
-│       ┌─────────────────────────────────────────────────────┐               │
-│       │ api_prompt = copy.deepcopy(api_prompt_data)          │               │
-│       │                                                      │               │
-│       │ for param_name, value in params.items():             │               │
-│       │   inp = inputs[param_name]    // {node_id, widget}   │               │
-│       │   node_id = str(inp["node_id"])  // "124"            │               │
-│       │   widget = inp["widget"]         // "text_3"         │               │
-│       │                                                      │               │
-│       │   api_prompt["124"]["inputs"]["text_3"] = value      │               │
-│       │                                                      │               │
-│       │ return api_prompt                                    │               │
-│       └─────────────────────────────────────────────────────┘               │
-│         │                                                                   │
-│         ▼                                                                   │
-│  ⑤ 提交到 ComfyUI                                                            │
-│     result = await queue_prompt(api_prompt)                                  │
-│         │                                                                   │
-│         ▼                                                                   │
-│  ⑥ 等待结果（如果 wait=true）                                                  │
-│     _wait_for_result(prompt_id, outputs, timeout)                           │
-│       ├─ 轮询 /history/{prompt_id}                                           │
-│       ├─ 检查队列状态（避免无效 prompt 傻等）                                    │
-│       └─ 完成后调用 _extract_outputs() 提取结果                                │
-│         │                                                                   │
-│         ▼                                                                   │
-│  ⑦ 返回结果                                                                  │
-│     {                                                                       │
-│       "status": "completed",                                                │
-│       "prompt_id": "xxx",                                                   │
-│       "outputs": {                                                          │
-│         "输出图片_122_output": {                                              │
-│           "media": [{ "url": "...", "type": "image", ... }],                │
-│           "markdown": "![输出图片](http://...)"                               │
-│         }                                                                   │
-│       }                                                                     │
-│     }                                                                       │
-│                                                                             │
-└─────────────────────────────────────────────────────────────────────────────┘
+模板列表「重新生成 API Prompt」或编辑器「从工作流重新加载」
+        │
+        ├─ 再次 GET /workflows/{name} -> generateApiPrompt(workflow)
+        ├─ POST /templates/inspect
+        ├─ 前端按 (api_key, widget) / api_key 重新匹配已有绑定
+        │    └─ 匹配不上的标记 invalid（不静默丢弃）
+        └─ PUT /templates/{name} 保存新的 api_prompt 与绑定
 ```
 
-## 四、关键数据依赖
+## 三、模板执行（MCP）
 
 ```
-                    ┌──────────────────┐
-                    │   /object_info   │  ← ComfyUI 节点定义
-                    └────────┬─────────┘
-                             │
-                             ▼
-┌──────────────┐    ┌──────────────────┐    ┌──────────────┐
-│   workflow   │───→│ extract_template │───→│   inputs     │
-│  (UI 格式)   │    │     _info()      │    │  (参数定义)   │
-└──────────────┘    └──────────────────┘    └──────────────┘
-                             │
-                             ▼
-                    ┌──────────────────┐
-                    │   api_prompt     │  ← 前端 graphToPrompt()
-                    │  (API 格式)      │
-                    └──────────────────┘
-                             │
-        ┌────────────────────┼────────────────────┐
-        ▼                    ▼                    ▼
-┌──────────────┐    ┌──────────────────┐    ┌──────────────┐
-│   存储到     │    │   运行时注入      │    │   提交到     │
-│   JSON 文件  │    │   widget 值       │    │   ComfyUI    │
-└──────────────┘    └──────────────────┘    └──────────────┘
+AI 客户端 -> MCP 工具 (server.py)
+        │
+        ├─ list_templates()   -> template_manager.list_public_templates()
+        ├─ get_template(name) -> build_public_template_schema(template) + 令牌字段
+        ├─ read_template_doc(name, title) -> template["docs"][title]
+        ├─ update_template_doc(...)       -> template["docs"]，需设置开关
+        └─ run_template / run_templates
+                │
+                ▼
+        execute_template(name, params)
+          ├─ 读取 templates/<name>.json，检查 disabled / 模板令牌
+          ├─ auto_random 输入生成随机数（seed 或 auto_random=true）
+          ├─ 解析 @{...} 内联引用
+          ├─ _validate_and_coerce_params：按 widget_type/type 校验并强制转换
+          ├─ _inject_widget_values(api_prompt, inputs, params)
+          │     └─ api_prompt[api_key]["inputs"][widget] = value
+          ├─ 检查队列并发限制 -> POST ComfyUI /prompt
+          └─ 等待 /history -> _extract_outputs 按 outputs[].api_key 提取节点输出
+                └─ 返回公共结果 + @{result://...} / @{step://...} 引用
 ```
 
-## 五、代码结构
+## 四、设置读写
 
 ```
-template_manager.py
-├── 模板管理
-│   ├── save_template()          # 保存模板
-│   ├── get_template()           # 获取模板
-│   ├── update_template()        # 更新模板
-│   └── delete_template()        # 删除模板
-│
-├── 输入提取
-│   ├── _extract_inputs()        # 从 linearData 提取输入
-│   ├── _read_widget_default()   # 读取 widget 默认值
-│   └── _is_widget_input()       # 判断是否为 widget
-│
-├── 输出提取
-│   └── _detect_output_nodes()   # 检测输出节点
-│
-├── 执行
-│   ├── execute_template()       # 执行模板
-│   ├── _inject_widget_values()  # 注入参数（15 行）
-│   ├── _apply_inline_refs()    # 解析内联 @{ref}
-│   └── _wait_for_result()       # 等待结果
-│
-└── 输出处理
-    └── _extract_outputs()       # 提取输出结果
+弹窗「设置」页
+   ├─ GET  /mcp-server/api/settings          -> config.get_runtime_settings()
+   └─ POST /mcp-server/api/settings {values} -> config.set_*() -> persist_runtime_settings()
+                                                     └─ 写入 mcp_settings.json
+模板编写指南开关 template_authoring_guide_enabled
+   └─ 关闭时 server.py 的 list_tools handler 动态过滤 get_template_authoring_guide
 ```
 
-## 六、前端 graphToPrompt 转换逻辑
+## 五、启动迁移（migration.py）
 
-前端 `app.graphToPrompt()` 的核心逻辑：
-
-```javascript
-graphToPrompt = async (graph) => {
-  // 1. 应用虚拟节点（如 Reroute）
-  for (let node of graph.computeExecutionOrder(false)) {
-    node.isVirtualNode && node.applyToGraph?.();
-  }
-
-  // 2. 序列化工作流
-  let workflow = graph.serialize();
-
-  // 3. 构建 API 格式
-  let output = {};
-  for (let node of nodeMap.values()) {
-    let inputs = {};
-    let { widgets } = node;
-
-    // 4. 处理 widgets（直接从 node.widgets 获取值）
-    if (widgets) {
-      for (let [index, widget] of widgets.entries()) {
-        let value = widget.serializeValue 
-          ? await widget.serializeValue(node, index) 
-          : widget.value;
-        inputs[widget.name] = value;
-      }
-    }
-
-    // 5. 处理输入连接
-    for (let [index, input] of node.inputs.entries()) {
-      let resolved = node.resolveInput(index);
-      if (resolved) {
-        if (resolved.widgetInfo) {
-          inputs[input.name] = resolved.widgetInfo.value;
-          continue;
-        }
-        inputs[input.name] = [String(resolved.origin_id), parseInt(resolved.origin_slot)];
-      }
-    }
-
-    output[String(node.id)] = {
-      inputs,
-      class_type: node.comfyClass,
-      _meta: { title: node.title }
-    };
-  }
-
-  return { workflow, output };
-};
+```
+插件 comfy_entrypoint() / standalone.main()
+        │
+        └─ migration.run_startup_migration()
+             ├─ migrate_templates()
+             │    └─ 扫描 templates/*.json
+             │         仅处理 schema_version < 2：
+             │           ├─ 输入/输出类型 -> 5 种基础类型，保留 widget_type
+             │           ├─ seed 输入 -> auto_random: true
+             │           ├─ MarkdownNote -> docs（排除 title/description）
+             │           ├─ 默认值同步进 api_prompt
+             │           └─ 写回 schema_version: 2
+             └─ import_legacy_settings()
+                  └─ 仅当 mcp_settings.json 不存在/为空时：
+                       ├─ 读取 ComfyUI user/default/comfy.settings.json 的 MCPServer.*
+                       ├─ 映射到 run_template_timeout / 令牌 / 并发 / 开关等
+                       ├─ 应用后持久化 mcp_settings.json
+                       └─ 不删除、不改写 ComfyUI 原始设置文件
 ```
 
-**关键点：**
-- 前端直接从 `node.widgets` 获取值，不需要复杂的索引计算
-- `node.resolveInput()` 自动处理连接关系
-- Hidden inputs 自动包含在 `node.widgets` 中
+迁移是幂等的：已迁移模板和已存在的 `mcp_settings.json` 不会被再次改写；异常只记日志，不阻塞启动。

@@ -10,12 +10,16 @@ from mcp.server.transport_security import TransportSecuritySettings
 try:
     from .comfyui_client import ComfyUIClient
     from . import config, template_manager
+    from .authoring_guide import build_template_authoring_guide
 except ImportError:
     from comfyui_client import ComfyUIClient
     import config
     import template_manager
+    from authoring_guide import build_template_authoring_guide
 
 logger = logging.getLogger(__name__)
+
+_AUTHORING_GUIDE_TOOL_NAME = "get_template_authoring_guide"
 
 _UPLOAD_IMAGE_TIP = (
     "优先直接在模板 params 中使用图片 ref，不必先调用 upload_image。"
@@ -92,7 +96,8 @@ def create_mcp_server(client: ComfyUIClient | None = None) -> FastMCP:
             "or @{data:image/...;base64,...} for a new image; use @{result://...} for a previous run and "
             "@{step://...} for an earlier run_templates step. Direct image refs are uploaded automatically "
             "to input/mcp_cache. Do not call upload_image before a template unless a standalone upload result "
-            "is explicitly required."
+            "is explicitly required. Before creating or modifying templates, call get_template_authoring_guide "
+            "when that tool is available."
         ),
         stateless_http=True,
         transport_security=_TRANSPORT_SECURITY,
@@ -178,6 +183,28 @@ def create_mcp_server(client: ComfyUIClient | None = None) -> FastMCP:
             return _json(result)
         except Exception as e:
             logger.error(f"[MCP] update_template_doc error: {e}")
+            return _json({"error": str(e)})
+
+    @mcp.tool()
+    async def get_template_authoring_guide() -> str:
+        """Return a plain-text guide for creating and modifying templates.
+
+        The guide explains the template JSON schema, how to derive an api_prompt
+        from a workflow, how to bind inputs/outputs/docs, and how to safely edit
+        an existing template. Call this before creating or modifying templates.
+        """
+        logger.info("[MCP] get_template_authoring_guide()")
+        if not config.get_template_authoring_guide_enabled():
+            return _json(
+                {
+                    "error": "get_template_authoring_guide is disabled. "
+                    "Enable it in MCP Server settings."
+                }
+            )
+        try:
+            return build_template_authoring_guide()
+        except Exception as e:
+            logger.error(f"[MCP] get_template_authoring_guide error: {e}")
             return _json({"error": str(e)})
 
     @mcp.tool()
@@ -403,6 +430,15 @@ def create_mcp_server(client: ComfyUIClient | None = None) -> FastMCP:
             "A successful output includes a ready-to-use `ref`. Pass that exact ref in the next template call; "
             "never download a generated image and upload it again."
         )
+
+    # Hide the authoring guide tool from clients while its settings toggle is off.
+    async def _list_tools_filtered():
+        tools = await mcp.list_tools()
+        if not config.get_template_authoring_guide_enabled():
+            tools = [tool for tool in tools if tool.name != _AUTHORING_GUIDE_TOOL_NAME]
+        return tools
+
+    mcp._mcp_server.list_tools()(_list_tools_filtered)
 
     return mcp
 

@@ -212,18 +212,21 @@ def _ensure_dir():
 
 
 def _public_value_type(value_type: str) -> str:
-    """Map ComfyUI/template types to a small AI-facing type set."""
+    """Map ComfyUI/template types to the basic JSON-ish type set."""
     normalized = str(value_type or "").upper()
     return {
-        "INT": "integer",
+        "INT": "number",
         "FLOAT": "number",
+        "NUMBER": "number",
         "STRING": "string",
-        "BOOLEAN": "boolean",
+        "TEXT": "string",
         "COMBO": "string",
+        "BOOLEAN": "boolean",
+        "OBJECT": "object",
+        "ARRAY": "array",
         "IMAGE": "image",
         "LATENT": "image",
         "AUDIO": "audio",
-        "TEXT": "text",
     }.get(normalized, str(value_type or "string").lower())
 
 
@@ -254,11 +257,27 @@ def build_public_output_names(outputs: dict) -> dict[str, str]:
     return aliases
 
 
+def _auto_random_input_names(inputs: dict) -> set[str]:
+    """Inputs whose value is generated fresh on every run.
+
+    Supports both the explicit per-input ``auto_random`` flag and the legacy
+    convention of naming an input ``seed``.
+    """
+    names = set()
+    for input_name, meta in (inputs or {}).items():
+        if input_name == _SEED_INPUT_NAME or (
+            isinstance(meta, dict) and meta.get("auto_random")
+        ):
+            names.add(input_name)
+    return names
+
+
 def build_public_template_schema(template: dict) -> dict:
     """Project stored execution metadata into a concise AI-facing schema."""
+    auto_random = _auto_random_input_names(template.get("inputs", {}))
     public_inputs = {}
     for input_name, input_meta in template.get("inputs", {}).items():
-        if input_name == _SEED_INPUT_NAME:
+        if input_name in auto_random:
             continue
         public_input = {"type": _public_value_type(input_meta.get("type", "string"))}
         for field in ("default", "options", "min", "max", "step"):
@@ -357,907 +376,182 @@ def _parse_output_ref(ref: str, expected_scheme: str) -> tuple[str, str, int]:
     return unquote(parsed.netloc), unquote(parts[0]), index
 
 
-# ── Auto-extract from workflow ────────────────────────────
+# ── Node binding catalog (api_prompt based) ───────────────
 
-def _extract_markdown_note(workflow: dict, note_title: str) -> str | None:
-    """Extract content from a MarkdownNote node with the given title."""
-    for node in workflow.get("nodes", []):
-        if node.get("type") == "MarkdownNote" and node.get("title") == note_title:
-            values = node.get("widgets_values", [])
-            if values:
-                return str(values[0])
-    return None
+_MISSING = object()
 
 
-def _list_readable_markdown_notes(workflow: dict) -> list[str]:
-    """List MarkdownNote titles that can be read by read_template_doc."""
-    docs = []
-    seen = set()
-    for node in workflow.get("nodes", []):
-        if node.get("type") != "MarkdownNote":
-            continue
-
-        title = node.get("title")
-        if not isinstance(title, str) or not title or title in seen:
-            continue
-
-        values = node.get("widgets_values", [])
-        if not values:
-            continue
-
-        docs.append(title)
-        seen.add(title)
-    return docs
+def _is_link_value(value) -> bool:
+    """Return whether an api_prompt input value is a link to another node."""
+    return (
+        isinstance(value, list)
+        and len(value) == 2
+        and isinstance(value[0], str)
+        and isinstance(value[1], int)
+        and not isinstance(value[1], bool)
+    )
 
 
-def _upsert_markdown_note(workflow: dict, note_title: str, content: str, mode: str = "replace") -> dict:
-    """Update or insert a MarkdownNote node in the workflow.
+def _infer_basic_type(widget_type: str, value, has_options: bool = False) -> str:
+    """Map a ComfyUI widget to one of the five basic JSON-ish types."""
+    normalized = str(widget_type or "").upper()
+    if normalized in ("INT", "FLOAT", "NUMBER"):
+        return "number"
+    if normalized == "BOOLEAN":
+        return "boolean"
+    if normalized in ("STRING", "TEXT", "COMBO"):
+        return "string"
+    if normalized in ("OBJECT", "DICT", "MAP"):
+        return "object"
+    if normalized in ("ARRAY", "LIST"):
+        return "array"
 
-    Args:
-        workflow: The workflow dict (will be mutated).
-        note_title: Title of the MarkdownNote node.
-        content: Markdown content to write.
-        mode: "replace" to overwrite, "append" to add to existing content.
+    if has_options:
+        return "string"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, list):
+        return "array"
+    if isinstance(value, dict):
+        return "object"
+    return "string"
 
-    Returns:
-        The mutated workflow dict.
-    """
-    nodes = workflow.get("nodes", [])
-    for node in nodes:
-        if node.get("type") == "MarkdownNote" and node.get("title") == note_title:
-            values = node.get("widgets_values", [])
-            if not values:
-                node["widgets_values"] = [content]
-            elif mode == "append":
-                existing = str(values[0])
-                node["widgets_values"][0] = existing + "\n" + content if existing else content
+
+def _widget_catalog_entry(widget_name: str, spec, current_value) -> dict | None:
+    """Build one editable widget entry from an object_info input spec."""
+    if not _is_widget_input(spec):
+        return None
+
+    widget_type = "STRING"
+    options = None
+    meta: dict = {}
+    if isinstance(spec, list) and spec:
+        first = spec[0]
+        meta = spec[1] if len(spec) > 1 and isinstance(spec[1], dict) else {}
+        if isinstance(first, list):
+            widget_type = "COMBO"
+            options = first
+        elif isinstance(first, str):
+            if first == "COMBO":
+                widget_type = "COMBO"
+                options = meta.get("options")
+            elif first.startswith("COMFY_DYNAMICCOMBO"):
+                widget_type = "STRING"
+            elif first.startswith(",") and len(first) > 1:
+                widget_type = "COMBO"
+                options = [part for part in first.split(",") if part]
             else:
-                node["widgets_values"][0] = content
-            return workflow
+                widget_type = first
 
-    # Node not found — create a new one
-    max_id = max((n.get("id", 0) for n in nodes), default=0)
-    new_node = {
-        "id": max_id + 1,
-        "type": "MarkdownNote",
-        "title": note_title,
-        "widgets_values": [content],
-        "color": "#432",
-        "bgcolor": "#653",
-        "pos": [0, 0],
-        "size": [300, 200],
-        "flags": {},
-        "order": len(nodes),
-        "mode": 0,
+    normalized_options = None
+    if options is not None:
+        normalized_options = []
+        if isinstance(options, list):
+            for option in options:
+                if isinstance(option, str):
+                    normalized_options.append(option)
+                elif isinstance(option, dict) and "key" in option:
+                    normalized_options.append(option["key"])
+                elif isinstance(option, (int, float)) and not isinstance(option, bool):
+                    normalized_options.append(option)
+
+    basic_type = _infer_basic_type(
+        widget_type, current_value, has_options=bool(normalized_options)
+    )
+
+    entry: dict = {
+        "name": str(widget_name),
+        "type": basic_type,
+        "widget_type": widget_type,
     }
-    nodes.append(new_node)
-    return workflow
+    if current_value is not _MISSING:
+        entry["default"] = current_value
+    elif "default" in meta:
+        entry["default"] = meta["default"]
+
+    for field in ("min", "max", "step"):
+        if field in meta:
+            entry[field] = meta[field]
+
+    if normalized_options is not None:
+        entry["options"] = normalized_options
+
+    return entry
 
 
-def _extract_readme(workflow: dict) -> str:
-    """Extract description from MarkdownNote node with title 'README' (legacy)."""
-    return _extract_markdown_note(workflow, "README") or ""
+def build_binding_catalog(api_prompt: dict, node_defs: dict | None = None) -> list[dict]:
+    """Return bindable nodes/widgets/outputs derived from an api_prompt.
 
-
-def _extract_title_and_description(workflow: dict) -> tuple[str, str]:
-    """Extract title and description from MarkdownNote nodes.
-
-    Looks for dedicated 'title' and 'description' nodes first.
-    Falls back to README node for backward compatibility.
+    The api_prompt is ComfyUI's stable execution payload: subgraph-internal
+    nodes are already flattened to keys like ``"150:124"`` with their real
+    class_type and final input values, so no UI-workflow parsing is needed.
     """
-    title = _extract_markdown_note(workflow, "title")
-    description = _extract_markdown_note(workflow, "description")
-    readme = _extract_markdown_note(workflow, "README")
-
-    # Backward compat: README fills in missing title/description
-    if title is None:
-        title = readme or ""
-    if description is None:
-        description = readme or ""
-
-    return title, description
-
-
-def _collect_workflow_nodes(workflow: dict) -> tuple[dict, dict, dict]:
-    """Build a node lookup covering top-level AND subgraph-internal nodes.
-
-    ComfyUI subgraphs store their real nodes under
-    ``workflow.definitions.subgraphs[*].nodes``. The top-level graph only holds
-    *instance* nodes whose ``type`` is the subgraph UUID. When the frontend
-    converts the graph to an API prompt, internal nodes are keyed as
-    ``"<instance_id>:<internal_id>"`` (e.g. ``"150:124"``), while top-level
-    nodes keep their plain id (e.g. ``"110"``).
-
-    Returns:
-        (node_by_id, api_key_by_id, instance_by_internal_id) — keyed by the node
-        id as found in linearData (an int). ``api_key_by_id`` gives the key used
-        for that node in the converted api_prompt, which is what
-        injection/output-extraction must match against.
-        ``instance_by_internal_id`` maps a subgraph-internal node id to its
-        top-level instance node (the instance holds the user-facing input
-        labels); top-level nodes are absent from it. Top-level nodes take
-        precedence on id collisions; for a subgraph instantiated more than
-        once, the first instance wins.
-    """
-    node_by_id: dict = {}
-    api_key_by_id: dict = {}
-    instance_by_internal_id: dict = {}
-
-    top_nodes = workflow.get("nodes", []) or []
-    for n in top_nodes:
-        nid = n.get("id")
-        if nid is None:
-            continue
-        node_by_id[nid] = n
-        api_key_by_id[nid] = str(nid)
-
-    defs = workflow.get("definitions") or {}
-    subgraphs = defs.get("subgraphs") if isinstance(defs, dict) else None
-    if not isinstance(subgraphs, list):
-        return node_by_id, api_key_by_id, instance_by_internal_id
-
-    subgraph_by_uuid = {sg.get("id"): sg for sg in subgraphs if isinstance(sg, dict)}
-    # A top-level node whose `type` is a subgraph UUID instantiates that subgraph.
-    for inst in top_nodes:
-        sg = subgraph_by_uuid.get(inst.get("type"))
-        if not sg:
-            continue
-        inst_id = inst.get("id")
-        for internal in sg.get("nodes", []) or []:
-            iid = internal.get("id")
-            if iid is None or iid in node_by_id:
-                continue  # id already known (top-level or earlier instance)
-            node_by_id[iid] = internal
-            api_key_by_id[iid] = f"{inst_id}:{iid}"
-            instance_by_internal_id.setdefault(iid, inst)
-
-    return node_by_id, api_key_by_id, instance_by_internal_id
-
-
-def _subgraph_definitions(workflow: dict) -> dict:
-    """Return subgraph definitions keyed by their UUID."""
-    definitions = workflow.get("definitions") or {}
-    subgraphs = (
-        definitions.get("subgraphs") if isinstance(definitions, dict) else None
-    )
-    if not isinstance(subgraphs, list):
-        return {}
-    return {
-        subgraph.get("id"): subgraph
-        for subgraph in subgraphs
-        if isinstance(subgraph, dict) and subgraph.get("id") is not None
-    }
-
-
-def _parse_linear_input_entry(item) -> tuple[list[int], str, bool] | None:
-    """Parse old and new ``linearData.inputs`` entries.
-
-    Old ComfyUI versions store a plain node id, for example ``["10",
-    "width"]``. New versions store a node-locator plus the widget name, for
-    example ``["<opaque-uuid>:6:width", "width"]``. The opaque locator prefix
-    is intentionally ignored; only its trailing numeric node path is needed to
-    locate the workflow node and build the API prompt key.
-
-    Returns ``(node_path, widget_name, is_locator)``. ``node_path`` contains
-    one id for a top-level node and may contain more ids for nested subgraphs.
-    """
-    raw_locator = item[0] if isinstance(item, list) and item else item
-    listed_widget = item[1] if isinstance(item, list) and len(item) > 1 else None
-
-    if isinstance(raw_locator, bool):
-        return None
-    if isinstance(raw_locator, int):
-        return [raw_locator], str(listed_widget or ""), False
-    if not isinstance(raw_locator, str) or not raw_locator:
-        return None
-
-    try:
-        return [int(raw_locator)], str(listed_widget or ""), False
-    except ValueError:
-        pass
-
-    parts = raw_locator.split(":")
-    # ComfyUI percent-encodes non-ASCII widget names in the locator's trailing
-    # segment (e.g. "uuid:51:%E6%80%BB%E5%BC%80%E5%85%B3"). Decode it so the
-    # widget-name comparison below can match ``listed_widget``; otherwise the
-    # reversed numeric-path scan breaks on the encoded segment and the entry is
-    # dropped entirely.
-    if len(parts) > 1:
-        parts[-1] = unquote(parts[-1])
-    locator_widget = ""
-    if parts and listed_widget is not None and parts[-1] == str(listed_widget):
-        locator_widget = parts.pop()
-
-    node_path = []
-    for part in reversed(parts):
-        try:
-            node_path.append(int(part))
-        except (TypeError, ValueError):
-            break
-    node_path.reverse()
-    widget_name = str(listed_widget or locator_widget)
-    if not node_path or not widget_name:
-        return None
-    return node_path, widget_name, True
-
-
-def _find_node_by_path(workflow: dict, node_path: list[int]) -> dict | None:
-    """Resolve a top-level/subgraph node path such as ``[11, 2]``."""
-    if not node_path:
-        return None
-
-    subgraphs = _subgraph_definitions(workflow)
-    nodes = workflow.get("nodes", []) or []
-    node = None
-    for index, node_id in enumerate(node_path):
-        node = next((item for item in nodes if item.get("id") == node_id), None)
-        if node is None:
-            return None
-        if index < len(node_path) - 1:
-            subgraph = subgraphs.get(node.get("type"))
-            if not subgraph:
-                return None
-            nodes = subgraph.get("nodes", []) or []
-    return node
-
-
-def _find_node_by_api_key(workflow: dict, api_key: str) -> dict | None:
-    """Resolve the numeric node path used by converted API prompts."""
-    try:
-        node_path = [int(part) for part in str(api_key).split(":")]
-    except (TypeError, ValueError):
-        return None
-    return _find_node_by_path(workflow, node_path)
-
-
-def _resolve_subgraph_widget_binding(
-    workflow: dict,
-    instance_node: dict,
-    instance_path: list[int],
-    exposed_widget: str,
-) -> dict | None:
-    """Resolve a subgraph instance widget to its internal executable input."""
-    subgraph = _subgraph_definitions(workflow).get(instance_node.get("type"))
-    if not subgraph:
-        return None
-
-    subgraph_inputs = subgraph.get("inputs", []) or []
-    input_index = next(
-        (
-            index
-            for index, input_meta in enumerate(subgraph_inputs)
-            if input_meta.get("name") == exposed_widget
-        ),
-        None,
-    )
-    if input_index is None:
-        return None
-    subgraph_input = subgraph_inputs[input_index]
-    link_ids = set(subgraph_input.get("linkIds") or [])
-
-    for link in subgraph.get("links", []) or []:
-        if not isinstance(link, dict):
-            continue
-        matches_slot = (
-            link.get("origin_id") == -10 and link.get("origin_slot") == input_index
-        )
-        if not matches_slot and (not link_ids or link.get("id") not in link_ids):
-            continue
-
-        target_id = link.get("target_id")
-        target_slot = link.get("target_slot")
-        internal_node = next(
-            (
-                node
-                for node in subgraph.get("nodes", []) or []
-                if node.get("id") == target_id
-            ),
-            None,
-        )
-        internal_inputs = internal_node.get("inputs", []) if internal_node else []
-        if (
-            not isinstance(target_slot, int)
-            or target_slot < 0
-            or target_slot >= len(internal_inputs)
-        ):
-            continue
-        internal_input = internal_inputs[target_slot]
-        widget_info = internal_input.get("widget") or {}
-        internal_widget = widget_info.get("name") or internal_input.get("name")
-        if not internal_widget:
-            continue
-
-        instance_input = next(
-            (
-                input_meta
-                for input_meta in instance_node.get("inputs", []) or []
-                if (input_meta.get("widget") or {}).get("name") == exposed_widget
-                or input_meta.get("name") == exposed_widget
-            ),
-            {},
-        )
-        label = (
-            subgraph_input.get("label")
-            or internal_input.get("label")
-            or instance_input.get("label")
-            or exposed_widget
-        )
-        target_path = [*instance_path, target_id]
-        return {
-            "node": internal_node,
-            "node_id": target_id,
-            "api_key": ":".join(str(node_id) for node_id in target_path),
-            "widget": internal_widget,
-            "label": label,
-        }
-    return None
-
-
-def _infer_workflow_widget_binding(
-    workflow: dict,
-    api_key: str,
-    widget_name: str,
-) -> tuple[str, str] | None:
-    """Infer the outer subgraph widget for templates saved without UI metadata."""
-    try:
-        node_path = [int(part) for part in str(api_key).split(":")]
-    except (TypeError, ValueError):
-        return None
-    if len(node_path) < 2:
-        return None
-
-    instance_path = node_path[:-1]
-    internal_node_id = node_path[-1]
-    instance_node = _find_node_by_path(workflow, instance_path)
-    if instance_node is None:
-        return None
-    subgraph = _subgraph_definitions(workflow).get(instance_node.get("type"))
-    if not subgraph:
-        return None
-
-    internal_node = next(
-        (
-            node
-            for node in subgraph.get("nodes", []) or []
-            if node.get("id") == internal_node_id
-        ),
-        None,
-    )
-    if internal_node is None:
-        return None
-    target_slot = next(
-        (
-            index
-            for index, input_meta in enumerate(internal_node.get("inputs", []) or [])
-            if (
-                (input_meta.get("widget") or {}).get("name")
-                or input_meta.get("name")
-            )
-            == widget_name
-        ),
-        None,
-    )
-    if target_slot is None:
-        return None
-
-    subgraph_inputs = subgraph.get("inputs", []) or []
-    for link in subgraph.get("links", []) or []:
-        if not isinstance(link, dict):
-            continue
-        if (
-            link.get("origin_id") != -10
-            or link.get("target_id") != internal_node_id
-            or link.get("target_slot") != target_slot
-        ):
-            continue
-        origin_slot = link.get("origin_slot")
-        if (
-            not isinstance(origin_slot, int)
-            or origin_slot < 0
-            or origin_slot >= len(subgraph_inputs)
-        ):
-            continue
-        exposed_widget = subgraph_inputs[origin_slot].get("name")
-        if exposed_widget:
-            return (
-                ":".join(str(path_node_id) for path_node_id in instance_path),
-                exposed_widget,
-            )
-    return None
-
-
-def _resolve_input_label(instance_node: dict | None, internal_input: dict, widget_name: str) -> str:
-    """Pick the display label for a subgraph-internal (or top-level) input.
-
-    The user-facing labels live on the subgraph *instance* node's proxied
-    inputs; internal nodes often have stale or colliding labels (e.g. two slots
-    both labeled '画师'). Prefer the instance's label for the matching widget,
-    then the internal input's own label, then the widget name.
-    """
-    if instance_node:
-        for ii in instance_node.get("inputs", []) or []:
-            iwi = ii.get("widget") or {}
-            if (iwi.get("name") or ii.get("name")) == widget_name:
-                return ii.get("label") or internal_input.get("label") or widget_name
-    return internal_input.get("label") or widget_name
-
-
-def _extract_inputs(workflow: dict, node_defs: dict | None = None) -> dict:
-    """Extract inputs from linearData.inputs."""
-    node_map, api_key_map, instance_by_internal = _collect_workflow_nodes(workflow)
-    subgraphs = _subgraph_definitions(workflow)
-
-    linear_inputs = []
-    extra = workflow.get("extra", {})
-    if isinstance(extra, dict):
-        linear = extra.get("linearData", {})
-        if isinstance(linear, dict):
-            li = linear.get("inputs")
-            if isinstance(li, list):
-                for item in li:
-                    parsed = _parse_linear_input_entry(item)
-                    if parsed is None:
-                        logger.warning(f"[Template] Skipping malformed linearData input entry: {item!r}")
-                        continue
-                    linear_inputs.append(parsed)
-
-    inputs = {}
-    for node_path, target_widget, is_locator in linear_inputs:
-        binding = None
-        workflow_key = None
-        workflow_widget = None
-        if is_locator:
-            node = _find_node_by_path(workflow, node_path)
-            if node and node.get("type") in subgraphs:
-                binding = _resolve_subgraph_widget_binding(
-                    workflow, node, node_path, target_widget
-                )
-                if not binding:
-                    logger.warning(
-                        "[Template] Could not resolve subgraph input locator: "
-                        f"{node_path!r}:{target_widget}"
-                    )
-                    continue
-                # The converted API prompt targets the internal executable
-                # node, while the serialized UI workflow also keeps the value
-                # on the outer subgraph instance's promoted widget. Preserve
-                # both locations so embedded workflows reopen with run values.
-                workflow_key = ":".join(
-                    str(path_node_id) for path_node_id in node_path
-                )
-                workflow_widget = target_widget
-            node_id = binding["node_id"] if binding else node_path[-1]
-            api_key = (
-                binding["api_key"]
-                if binding
-                else ":".join(str(path_node_id) for path_node_id in node_path)
-            )
-            instance = None
-        else:
-            node_id = node_path[0]
-            node = node_map.get(node_id)
-            api_key = api_key_map.get(node_id, str(node_id))
-            instance = instance_by_internal.get(node_id)
-
-        if binding:
-            node = binding["node"]
-        if not node:
-            continue
-        widgets_values = node.get("widgets_values", [])
-        found = False
-
-        for inp in node.get("inputs", []):
-            widget_info = inp.get("widget")
-            if not widget_info:
-                continue
-            widget_name = widget_info.get("name", inp.get("name", ""))
-            # Only register the widget specified in linearData
-            resolved_widget = binding["widget"] if binding else target_widget
-            if resolved_widget and widget_name != resolved_widget:
-                continue
-            label = (
-                binding["label"]
-                if binding
-                else _resolve_input_label(instance, inp, widget_name)
-            )
-            found = True
-
-            entry = {
-                "node_id": node_id,
-                "api_key": api_key,
-                "widget": widget_name,
-                "type": inp.get("type", "STRING"),
-            }
-            if workflow_key is not None:
-                entry["workflow_key"] = workflow_key
-                entry["workflow_widget"] = workflow_widget
-
-            if node_defs:
-                default = _read_extracted_default(
-                    workflow,
-                    node,
-                    widget_name,
-                    workflow_key,
-                    workflow_widget,
-                    node_defs,
-                )
-                if default is not None:
-                    entry["default"] = default
-
-            inputs[label] = entry
-
-        # New ComfyUI workflows may omit non-favorited widgets from a node's
-        # serialized inputs. Recover them from object_info, including hidden
-        # inputs such as lora_loader_data.
-        resolved_widget = binding["widget"] if binding else target_widget
-        if resolved_widget and not found and node_defs:
-            class_type = node.get("type", "")
-            node_def = node_defs.get(class_type, {})
-            input_def = node_def.get("input", {})
-            spec = None
-            spec_section = None
-            for section_name in ("required", "optional", "hidden"):
-                section = input_def.get(section_name, {})
-                if resolved_widget in section:
-                    spec = section[resolved_widget]
-                    spec_section = section_name
-                    break
-            if spec is not None and (
-                spec_section == "hidden" or _is_widget_input(spec)
-            ):
-                widget_type = spec[0] if isinstance(spec, list) and spec else "STRING"
-                if isinstance(widget_type, list):
-                    widget_type = "COMBO"
-                entry = {
-                    "node_id": node_id,
-                    "api_key": api_key,
-                    "widget": resolved_widget,
-                    "type": widget_type if isinstance(widget_type, str) else "STRING",
-                }
-                if workflow_key is not None:
-                    entry["workflow_key"] = workflow_key
-                    entry["workflow_widget"] = workflow_widget
-                default = _read_extracted_default(
-                    workflow,
-                    node,
-                    resolved_widget,
-                    workflow_key,
-                    workflow_widget,
-                    node_defs,
-                )
-                if default is not None:
-                    entry["default"] = default
-                label = binding["label"] if binding else resolved_widget
-                inputs[label] = entry
-    return inputs
-
-
-def _widget_value_slots(node: dict, node_defs: dict) -> list[tuple[str, int]]:
-    """Map each widget name to its positional index in the node's widgets_values.
-
-    Mirrors ComfyUI's widget serialization order, including hidden
-    ``control_after_generate`` slots (which advance the index without producing
-    a user-facing widget) and dynamic-combo sub-inputs. Returns ``[]`` if the
-    node has no widgets_values or its class is missing from ``node_defs``.
-    Shared by the default-value reader and the UI-workflow value injector so
-    reads and writes always agree on slot positions.
-    """
-    class_type = node.get("type", "")
-    widgets_values = node.get("widgets_values", [])
-    if not widgets_values:
+    if not isinstance(api_prompt, dict):
         return []
+    node_defs = node_defs if isinstance(node_defs, dict) else {}
 
-    node_def = node_defs.get(class_type, {})
-    input_def = node_def.get("input", {})
-    required = input_def.get("required", {})
-    optional = input_def.get("optional", {})
-
-    # Build ordered widget names from the node definition
-    widget_names = []
-    for input_name in list(required.keys()) + list(optional.keys()):
-        spec = required.get(input_name) or optional.get(input_name)
-        if spec and _is_widget_input(spec):
-            widget_names.append(input_name)
-
-    slots: list[tuple[str, int]] = []
-    vi = 0
-    for wname in widget_names:
-        slots.append((wname, vi))
-        vi += 1
-        spec = required.get(wname) or optional.get(wname)
-        is_dynamic_combo = spec and isinstance(spec, list) and isinstance(spec[0], str) and spec[0].startswith("COMFY_DYNAMICCOMBO")
-        is_int_float = spec and isinstance(spec, list) and spec[0] in ("INT", "FLOAT")
-        # After a dynamic combo widget, its active sub-inputs occupy slots too.
-        if is_dynamic_combo and vi > 0:
-            selected_key = widgets_values[vi - 1] if vi - 1 < len(widgets_values) else None
-            combo_options = spec[1].get("options", []) if len(spec) > 1 and isinstance(spec[1], dict) else []
-            for opt in combo_options:
-                if isinstance(opt, dict) and opt.get("key") == selected_key:
-                    req = opt.get("inputs", {}).get("required", {})
-                    for sub_name in req:
-                        slots.append((f"{wname}.{sub_name}", vi))
-                        vi += 1
-                    break
-        elif is_int_float and vi < len(widgets_values):
-            # Hidden control_after_generate slot advances the index silently.
-            if widgets_values[vi] in ("randomize", "increment", "decrement", "fixed"):
-                vi += 1
-    return slots
-
-
-def _read_widget_default(node: dict, widget_name: str, node_defs: dict):
-    """Read a widget's current value, preferring the named copy.
-
-    ComfyUI 1.61+ serializes every node with both a positional
-    ``widgets_values`` list and a ``widgets_values_named`` mapping, and the
-    frontend restores from the named copy. Read it first so template refreshes
-    pick up the value the canvas actually shows, then fall back to the
-    positional slot for older workflows.
-    """
-    named_values = node.get("widgets_values_named")
-    if isinstance(named_values, dict) and widget_name in named_values:
-        return named_values[widget_name]
-
-    widgets_values = node.get("widgets_values", [])
-    for wname, idx in _widget_value_slots(node, node_defs):
-        if wname == widget_name and idx < len(widgets_values):
-            return widgets_values[idx]
-    return None
-
-
-def _read_instance_widget_default(node: dict, widget_name: str):
-    """Read a promoted widget value from a subgraph instance node.
-
-    Subgraph instance types are UUIDs and therefore absent from object_info,
-    so ``_widget_value_slots`` cannot map them. Their serialized inputs still
-    identify promoted widgets in the same order as widgets_values, so the
-    UI-graph input order is used instead.
-    """
-    widgets_values = node.get("widgets_values")
-    index = _widget_ui_slot(node, widget_name)
-    if index is not None:
-        return widgets_values[index]
-    return None
-
-
-def _read_extracted_default(
-    workflow: dict,
-    internal_node: dict,
-    widget_name: str,
-    workflow_key: str | None,
-    workflow_widget: str | None,
-    node_defs: dict,
-):
-    """Read a widget's current value, preferring the outer subgraph instance copy.
-
-    ComfyUI serializes promoted subgraph widgets twice: on the subgraph instance
-    node (where canvas edits land) and on the internal executable node (which can
-    lag behind those edits). Prefer the instance copy when the entry locates one
-    so refreshed templates pick up the values the user entered; fall back to the
-    internal node so older formats without subgraph metadata keep working.
-    """
-    if workflow_key is not None and workflow_widget:
-        instance_node = _find_node_by_api_key(workflow, workflow_key)
-        if instance_node is not None:
-            value = _read_widget_default(instance_node, workflow_widget, node_defs)
-            if value is None:
-                value = _read_instance_widget_default(instance_node, workflow_widget)
-            if value is not None:
-                return value
-    return _read_widget_default(internal_node, widget_name, node_defs)
-
-
-def _widget_ui_slot(node: dict, widget_name: str) -> int | None:
-    """Map a widget name to its widgets_values index using serialized input order.
-
-    Subgraph instance types are UUIDs and therefore absent from object_info, so
-    ``_widget_value_slots`` cannot map them. Their serialized inputs still list
-    promoted widgets in the same order as widgets_values, so that order serves
-    as the UI-graph fallback for both reading and writing.
-    """
-    widgets_values = node.get("widgets_values")
-    if not isinstance(widgets_values, list):
-        return None
-    value_index = 0
-    for input_meta in node.get("inputs", []) or []:
-        widget_meta = input_meta.get("widget")
-        if not isinstance(widget_meta, dict):
+    catalog = []
+    for api_key, node in api_prompt.items():
+        if not isinstance(node, dict):
             continue
-        current_name = widget_meta.get("name") or input_meta.get("name")
-        if current_name == widget_name and value_index < len(widgets_values):
-            return value_index
-        value_index += 1
-    return None
-
-
-def _write_widget_value(
-    node: dict,
-    widget_name: str,
-    value,
-    node_defs: dict,
-) -> bool:
-    """Write one serialized widget value, including subgraph proxy widgets.
-
-    ComfyUI 1.61+ stores each widget twice: positionally in ``widgets_values``
-    and by name in ``widgets_values_named``. The frontend restores from the
-    named copy, so both must be kept in sync — writing only the positional list
-    makes reopened workflows show stale default values.
-    """
-    wrote = False
-
-    widgets_values = node.get("widgets_values")
-    if isinstance(widgets_values, list):
-        index = None
-        for current_name, slot in _widget_value_slots(node, node_defs):
-            if current_name == widget_name and slot < len(widgets_values):
-                index = slot
-                break
-        if index is None:
-            # Subgraph instance types are UUIDs and therefore absent from
-            # object_info. Their serialized inputs still identify promoted
-            # widgets in the same order as widgets_values, so use that order as
-            # the UI-graph fallback.
-            index = _widget_ui_slot(node, widget_name)
-        if index is not None:
-            widgets_values[index] = value
-            wrote = True
-
-    named_values = node.get("widgets_values_named")
-    if isinstance(named_values, dict) and widget_name in named_values:
-        named_values[widget_name] = value
-        wrote = True
-
-    return wrote
-
-
-def _inject_widget_values_into_workflow(
-    workflow: dict, inputs: dict, params: dict, node_defs: dict
-) -> dict:
-    """Return a deep copy of the UI workflow with user params written into the
-    matching nodes' ``widgets_values``.
-
-    This is the UI-graph counterpart of ``_inject_widget_values`` (which targets
-    the API prompt). The result is meant for ``extra_data.extra_pnginfo.workflow``
-    so images embed a workflow that reflects the actual run values. Top-level and
-    subgraph-internal nodes are both resolved via ``_collect_workflow_nodes``.
-
-    Best-effort: params whose node/widget can't be located (or whose class is
-    missing from node_defs) are silently skipped — execution correctness is not
-    affected, only the embedded metadata. The input ``workflow`` is never
-    mutated (a deep copy is returned).
-    """
-    wf = copy.deepcopy(workflow)
-    node_map, _api_key_map, _inst = _collect_workflow_nodes(wf)
-    for param_name, value in params.items():
-        inp = inputs.get(param_name)
-        if not inp:
+        class_type = str(node.get("class_type") or "")
+        if class_type in _UI_ONLY_TYPES:
             continue
-        # api_key contains the exact subgraph instance path (for example
-        # ``11:2``). Older templates without it keep using the node-id lookup.
-        api_key = inp.get("api_key")
-        node = _find_node_by_api_key(wf, api_key) if api_key is not None else None
-        if node is None:
-            node = node_map.get(inp.get("node_id"))
-        if node:
-            _write_widget_value(node, inp["widget"], value, node_defs)
 
-        # New App Mode locators for promoted subgraph widgets resolve to an
-        # internal API node, but ComfyUI serializes a second copy of the value
-        # on the outer subgraph instance. Keep that copy in sync as well.
-        workflow_key = inp.get("workflow_key")
-        workflow_widget = inp.get("workflow_widget")
-        if workflow_key is None or not workflow_widget:
-            inferred_binding = _infer_workflow_widget_binding(
-                wf,
-                api_key,
-                inp["widget"],
-            )
-            if inferred_binding is not None:
-                workflow_key, workflow_widget = inferred_binding
-        if workflow_key is not None and workflow_widget:
-            workflow_node = _find_node_by_api_key(wf, workflow_key)
-            if workflow_node is not None and workflow_node is not node:
-                _write_widget_value(
-                    workflow_node,
-                    workflow_widget,
-                    value,
-                    node_defs,
-                )
-    return wf
+        node_meta = node.get("_meta") if isinstance(node.get("_meta"), dict) else {}
+        title = str(node_meta.get("title") or class_type or api_key)
+        values = node.get("inputs") if isinstance(node.get("inputs"), dict) else {}
+        node_def = node_defs.get(class_type)
+        if not isinstance(node_def, dict):
+            node_def = {}
+        input_def = node_def.get("input") if isinstance(node_def.get("input"), dict) else {}
 
-
-def _detect_output_nodes(workflow: dict) -> dict:
-    """Detect output nodes from linearData.outputs (explicit user selection),
-    falling back to auto-detection of terminal nodes."""
-    node_map, api_key_map, _ = _collect_workflow_nodes(workflow)
-
-    # Try linearData.outputs first (explicit user selection in editor)
-    linear_outputs = None
-    extra = workflow.get("extra", {})
-    if isinstance(extra, dict):
-        linear = extra.get("linearData", {})
-        if isinstance(linear, dict):
-            lo = linear.get("outputs")
-            if isinstance(lo, list) and lo:
-                linear_outputs = [str(x) for x in lo]
-
-    outputs = {}
-    if linear_outputs:
-        for nid in linear_outputs:
-            try:
-                node_id = int(nid)
-            except (TypeError, ValueError):
+        widgets = []
+        seen_widgets = set()
+        for section_name in ("required", "optional"):
+            section = input_def.get(section_name)
+            if not isinstance(section, dict):
                 continue
-            node = node_map.get(node_id)
-            if not node:
-                continue
-            class_type = node.get("type", "")
-            title = node.get("title") or class_type
-            if class_type in _UI_ONLY_TYPES:
-                continue
-            api_key = api_key_map.get(node_id, str(node_id))
-            node_outputs = node.get("outputs", [])
-            if node_outputs:
-                for out in node_outputs:
-                    out_type = out.get("type", "")
-                    name = f"{title}_{nid}_{out.get('name', 'out')}"
-                    outputs[name] = {
-                        "node_id": node_id,
-                        "api_key": api_key,
-                        "type": _output_type_from_comfy(out_type),
-                        "comfy_type": out_type,
-                        "title": title,
-                    }
-            else:
-                # Terminal node with no outputs (SaveImage, SaveAudio, etc.)
-                name = f"{title}_{nid}_output"
-                outputs[name] = {
-                    "node_id": node_id,
-                    "api_key": api_key,
-                    "type": "unknown",
-                    "comfy_type": "unknown",
-                    "title": title,
-                }
-        return outputs
+            for widget_name, spec in section.items():
+                if widget_name in seen_widgets:
+                    continue
+                value = values.get(widget_name, _MISSING)
+                if value is not _MISSING and _is_link_value(value):
+                    continue
+                entry = _widget_catalog_entry(widget_name, spec, value)
+                if entry is not None:
+                    widgets.append(entry)
+                    seen_widgets.add(widget_name)
 
-    # Fallback: auto-detect terminal nodes whose outputs nothing consumes.
-    # Collect used output slots from top-level links and every subgraph's
-    # internal links (subgraph links are dicts; top-level links are lists).
-    subgraph_uuids = set()
-    defs = workflow.get("definitions") or {}
-    subgraphs = defs.get("subgraphs") if isinstance(defs, dict) else None
-    if isinstance(subgraphs, list):
-        subgraph_uuids = {sg.get("id") for sg in subgraphs if isinstance(sg, dict)}
+        outputs = []
+        out_types = node_def.get("output") or node_def.get("output_types") or []
+        out_names = node_def.get("output_name") or node_def.get("output_names") or []
+        if isinstance(out_types, list):
+            for index, out_type in enumerate(out_types):
+                if isinstance(out_type, dict):
+                    out_type = out_type.get("type", "")
+                out_name = ""
+                if isinstance(out_names, list) and index < len(out_names):
+                    out_name = str(out_names[index] or "")
+                outputs.append({
+                    "index": index,
+                    "name": out_name,
+                    "type": str(out_type or ""),
+                })
 
-    used_outputs = set()
-    for link in workflow.get("links", []) or []:
-        if isinstance(link, list) and len(link) >= 3:
-            used_outputs.add((link[1], link[2]))
-    if isinstance(subgraphs, list):
-        for sg in subgraphs:
-            for link in sg.get("links", []) or []:
-                if isinstance(link, dict):
-                    used_outputs.add((link.get("origin_id"), link.get("origin_slot")))
-
-    for node_id, node in node_map.items():
-        class_type = node.get("type", "")
-        title = node.get("title") or class_type
-        # Skip UI-only nodes and subgraph *instance* nodes (their outputs are
-        # proxies with no real api_prompt key).
-        if class_type in _UI_ONLY_TYPES or class_type in subgraph_uuids:
-            continue
-        for out_idx, out in enumerate(node.get("outputs") or []):
-            if (node_id, out_idx) not in used_outputs:
-                out_type = out.get("type", "")
-                name = f"{title}_{node_id}_{out.get('name', out_idx)}"
-                outputs[name] = {
-                    "node_id": node_id,
-                    "api_key": api_key_map.get(node_id, str(node_id)),
-                    "type": _output_type_from_comfy(out_type),
-                    "comfy_type": out_type,
-                    "title": title,
-                }
-    return outputs
+        catalog.append({
+            "api_key": str(api_key),
+            "class_type": class_type,
+            "title": title,
+            "is_subgraph": ":" in str(api_key),
+            "widgets": widgets,
+            "outputs": outputs,
+        })
+    return catalog
 
 
 def _output_type_from_comfy(comfy_type: str) -> str:
@@ -1269,19 +563,6 @@ def _output_type_from_comfy(comfy_type: str) -> str:
     if comfy_type in ("STRING", "TEXT"):
         return "text"
     return "text"
-
-
-
-async def extract_template_info(workflow: dict) -> dict:
-    """Auto-extract template metadata from a workflow."""
-    node_defs = await _get_node_definitions()
-    title, description = _extract_title_and_description(workflow)
-    return {
-        "title": title,
-        "description": description,
-        "inputs": _extract_inputs(workflow, node_defs),
-        "outputs": _detect_output_nodes(workflow),
-    }
 
 
 # ── Template CRUD ─────────────────────────────────────────
@@ -1345,9 +626,18 @@ def get_template(name: str) -> dict | None:
         return None
 
 
+def _write_template(template: dict) -> None:
+    """Persist a template dict to its JSON file."""
+    path = _template_path(template["name"])
+    path.write_text(json.dumps(template, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
 def list_template_docs(template: dict) -> list[str]:
-    """Return doc titles available through read_template_doc for a template."""
-    return _list_readable_markdown_notes(template.get("workflow", {}))
+    """Return doc titles stored on the template itself."""
+    docs = template.get("docs")
+    if not isinstance(docs, dict):
+        return []
+    return [str(title) for title in docs.keys() if str(title).strip()]
 
 
 def read_template_doc(name: str, title: str) -> dict:
@@ -1357,28 +647,23 @@ def read_template_doc(name: str, title: str) -> dict:
     if is_template_disabled(template):
         return {"error": f"Template '{name}' is disabled"}
 
-    workflow = template.get("workflow", {})
-    content = _extract_markdown_note(workflow, title)
-    if content is None:
+    docs = template.get("docs") if isinstance(template.get("docs"), dict) else {}
+    if title not in docs:
         return {"error": f"Document '{title}' not found in template '{name}'"}
 
     return {
         "template": name,
         "title": title,
-        "content": content,
+        "content": str(docs.get(title) or ""),
     }
 
 
 async def update_template_doc(name: str, title: str, content: str, mode: str = "replace") -> dict:
-    """Update a documentation section in a template.
-
-    Updates the MarkdownNote node in the embedded workflow, syncs the
-    top-level 'title'/'description' field when applicable, and writes
-    the workflow back to ComfyUI's userdata storage.
+    """Create or update a documentation section stored on the template.
 
     Args:
         name: Template name.
-        title: Documentation section title (e.g. "description", "usage", "tips").
+        title: Documentation section title (e.g. "usage", "tips").
         content: Markdown content to write.
         mode: "replace" to overwrite entirely, "append" to add to the end.
     """
@@ -1391,25 +676,23 @@ async def update_template_doc(name: str, title: str, content: str, mode: str = "
     if is_template_disabled(template):
         return {"error": f"Template '{name}' is disabled"}
 
-    workflow = template.get("workflow", {})
-    _upsert_markdown_note(workflow, title, content, mode)
+    docs = template.get("docs")
+    if not isinstance(docs, dict):
+        docs = {}
+    existing = str(docs.get(title) or "")
+    if mode == "append" and existing:
+        updated_content = f"{existing}\n{content}"
+    else:
+        updated_content = str(content)
+    docs[title] = updated_content
+    template["docs"] = docs
 
-    # Sync top-level fields when the section is title or description
-    updated_content = _extract_markdown_note(workflow, title)
     if title == "title":
-        template["title"] = updated_content or ""
+        template["title"] = updated_content
     elif title == "description":
-        template["description"] = updated_content or ""
+        template["description"] = updated_content
 
-    # Persist template file
-    path = _template_path(name)
-    path.write_text(json.dumps(template, indent=2, ensure_ascii=False), encoding="utf-8")
-
-    # Write back to ComfyUI's original workflow storage
-    try:
-        await _comfyui_client().save_workflow(name, workflow)
-    except Exception as e:
-        logger.warning(f"[update_template_doc] Failed to sync workflow back to ComfyUI: {e}")
+    _write_template(template)
 
     return {
         "template": name,
@@ -1654,21 +937,115 @@ async def run_templates(pipeline: dict, timeout_per_step: float = 300) -> dict:
     }
 
 
-async def save_template(name: str, workflow: dict, outputs: dict | None = None, api_prompt: dict | None = None) -> dict:
+def _normalize_inputs(inputs: dict | None) -> dict:
+    """Validate and normalize editor-defined inputs."""
+    if inputs is None:
+        return {}
+    if not isinstance(inputs, dict):
+        raise ValueError("inputs must be an object")
+    normalized = {}
+    for label, meta in inputs.items():
+        if not isinstance(meta, dict):
+            raise ValueError(f"Input '{label}' must be an object")
+        api_key = str(meta.get("api_key") or "").strip()
+        widget = str(meta.get("widget") or "").strip()
+        if not api_key or not widget:
+            raise ValueError(f"Input '{label}' requires api_key and widget")
+        entry = {
+            "api_key": api_key,
+            "widget": widget,
+            "type": str(meta.get("type") or "STRING"),
+        }
+        for field in ("default", "options", "min", "max", "step", "auto_random", "widget_type"):
+            if field in meta:
+                entry[field] = meta[field]
+        normalized[str(label)] = entry
+    return normalized
+
+
+def _normalize_outputs(outputs: dict | None) -> dict:
+    """Validate and normalize editor-defined outputs (node level)."""
+    if outputs is None:
+        return {}
+    if not isinstance(outputs, dict):
+        raise ValueError("outputs must be an object")
+    normalized = {}
+    for label, meta in outputs.items():
+        if not isinstance(meta, dict):
+            raise ValueError(f"Output '{label}' must be an object")
+        api_key = str(meta.get("api_key") or "").strip()
+        if not api_key:
+            raise ValueError(f"Output '{label}' requires api_key")
+        entry = {
+            "api_key": api_key,
+            "type": str(meta.get("type") or "unknown"),
+            "comfy_type": str(meta.get("comfy_type") or "unknown"),
+            "title": str(meta.get("title") or label),
+        }
+        normalized[str(label)] = entry
+    return normalized
+
+
+def _normalize_docs(docs: dict | None) -> dict:
+    if docs is None:
+        return {}
+    if not isinstance(docs, dict):
+        raise ValueError("docs must be an object")
+    return {str(title): str(content or "") for title, content in docs.items() if str(title).strip()}
+
+
+def _apply_input_defaults(api_prompt: dict, inputs: dict) -> dict:
+    """Copy api_prompt with editor-defined input defaults applied.
+
+    Keeps the stored api_prompt aligned with the default values shown to MCP
+    clients, so omitting a parameter runs with the advertised default.
+    """
+    prompt = copy.deepcopy(api_prompt)
+    for meta in (inputs or {}).values():
+        if not isinstance(meta, dict) or "default" not in meta:
+            continue
+        api_key = str(meta.get("api_key") or "")
+        widget = str(meta.get("widget") or "")
+        node = prompt.get(api_key)
+        if not api_key or not widget or not isinstance(node, dict):
+            continue
+        node_inputs = node.get("inputs")
+        if isinstance(node_inputs, dict):
+            node_inputs[widget] = meta["default"]
+    return prompt
+
+
+async def save_template(
+    name: str,
+    *,
+    workflow: dict | None = None,
+    api_prompt: dict | None = None,
+    inputs: dict | None = None,
+    outputs: dict | None = None,
+    title: str = "",
+    description: str = "",
+    docs: dict | None = None,
+    disabled: bool = False,
+) -> dict:
     _ensure_dir()
-    path = _template_path(name)  # Validate the name before doing any work
-    info = await extract_template_info(workflow)
+    _template_path(name)  # Validate the name before doing any work
+    if not isinstance(api_prompt, dict) or not api_prompt:
+        raise ValueError("api_prompt is required (create templates from the frontend editor)")
+    normalized_inputs = _normalize_inputs(inputs)
     template = {
+        "schema_version": 2,
         "name": name,
-        "title": info["title"],
-        "description": info["description"],
-        "disabled": False,
-        "workflow": workflow,
-        "api_prompt": api_prompt,  # Pre-converted API format from frontend
-        "inputs": info["inputs"],
-        "outputs": outputs or info["outputs"],
+        "title": str(title or ""),
+        "description": str(description or ""),
+        "disabled": bool(disabled),
+        "docs": _normalize_docs(docs),
+        "api_prompt": _apply_input_defaults(api_prompt, normalized_inputs),
+        "inputs": normalized_inputs,
+        "outputs": _normalize_outputs(outputs),
     }
-    path.write_text(json.dumps(template, indent=2, ensure_ascii=False), encoding="utf-8")
+    if isinstance(workflow, dict):
+        template["workflow"] = workflow
+    _write_template(template)
     return template
 
 
@@ -1676,22 +1053,30 @@ def update_template(name: str, updates: dict) -> dict | None:
     template = get_template(name)
     if not template:
         return None
-    if "workflow" in updates:
+    if "workflow" in updates and isinstance(updates["workflow"], dict):
         template["workflow"] = updates["workflow"]
-    if "api_prompt" in updates:
+    if "api_prompt" in updates and isinstance(updates["api_prompt"], dict):
         template["api_prompt"] = updates["api_prompt"]
     if "outputs" in updates:
-        template["outputs"] = updates["outputs"]
-    if "title" in updates:
-        template["title"] = updates["title"]
-    if "description" in updates:
-        template["description"] = updates["description"]
+        template["outputs"] = _normalize_outputs(updates["outputs"])
     if "inputs" in updates:
-        template["inputs"] = updates["inputs"]
+        template["inputs"] = _normalize_inputs(updates["inputs"])
+    if "docs" in updates:
+        template["docs"] = _normalize_docs(updates["docs"])
+    if "title" in updates:
+        template["title"] = str(updates["title"] or "")
+    if "description" in updates:
+        template["description"] = str(updates["description"] or "")
     if "disabled" in updates:
         template["disabled"] = bool(updates["disabled"])
-    path = _template_path(name)
-    path.write_text(json.dumps(template, indent=2, ensure_ascii=False), encoding="utf-8")
+    if (
+        "inputs" in updates
+        and isinstance(template.get("api_prompt"), dict)
+        and isinstance(template.get("inputs"), dict)
+    ):
+        template["api_prompt"] = _apply_input_defaults(template["api_prompt"], template["inputs"])
+    template["schema_version"] = 2
+    _write_template(template)
     return template
 
 
@@ -1988,6 +1373,38 @@ def _coerce_param_value(value, input_type: str):
         if isinstance(value, str) and value.strip():
             return float(value.strip())
         raise ValueError(f"expected a number, got {value!r}")
+    if t == "NUMBER":
+        if isinstance(value, bool):
+            return int(value)
+        if isinstance(value, (int, float)):
+            return value
+        if isinstance(value, str) and value.strip():
+            text = value.strip()
+            try:
+                return int(text)
+            except ValueError:
+                return float(text)
+        raise ValueError(f"expected a number, got {value!r}")
+    if t == "STRING":
+        return value if isinstance(value, str) else str(value)
+    if t == "OBJECT":
+        if isinstance(value, str) and value.strip():
+            try:
+                value = json.loads(value)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"expected an object, got {value!r}") from exc
+        if not isinstance(value, dict):
+            raise ValueError(f"expected an object, got {value!r}")
+        return value
+    if t == "ARRAY":
+        if isinstance(value, str) and value.strip():
+            try:
+                value = json.loads(value)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"expected an array, got {value!r}") from exc
+        if not isinstance(value, list):
+            raise ValueError(f"expected an array, got {value!r}")
+        return value
     if t == "BOOLEAN":
         if isinstance(value, bool):
             return value
@@ -2027,7 +1444,8 @@ def _validate_and_coerce_params(inputs: dict, params: dict) -> tuple[dict, str |
             coerced[name] = value
             continue
         try:
-            coerced[name] = _coerce_param_value(value, meta.get("type", ""))
+            coercion_type = meta.get("widget_type") or meta.get("type", "")
+            coerced[name] = _coerce_param_value(value, coercion_type)
         except (ValueError, TypeError) as e:
             errors.append(f"'{name}': {e}")
     if errors:
@@ -2103,11 +1521,11 @@ async def execute_template(
 
     inputs = template.get("inputs", {})
     outputs = template.get("outputs", {})
+    auto_random_names = _auto_random_input_names(inputs)
     params = {
         **{
             input_name: secrets.randbelow(_MAX_COMFY_SEED + 1)
-            for input_name in inputs
-            if input_name == _SEED_INPUT_NAME
+            for input_name in auto_random_names
         },
         **dict(params),
     }
@@ -2134,16 +1552,9 @@ async def execute_template(
         return {"error": "Template missing api_prompt. Please refresh the template in the frontend."}
     api_prompt = _inject_widget_values(api_prompt_data, inputs, params)
 
-    # Build a UI-workflow copy with the same values injected when metadata
-    # embedding is enabled, so output images can carry a workflow that reflects
-    # this actual run. Best-effort: metadata must never block execution.
+    # Workflow UI JSON is stored opaquely for image metadata embedding only;
+    # no value injection is performed so ComfyUI format changes never affect it.
     ui_workflow = template.get("workflow") if config.get_embed_workflow_metadata() else None
-    if ui_workflow:
-        try:
-            node_defs = await _get_node_definitions()
-            ui_workflow = _inject_widget_values_into_workflow(ui_workflow, inputs, params, node_defs)
-        except Exception as e:
-            logger.warning(f"[Template] UI-workflow metadata injection failed, embedding as-is: {e}")
 
     # Submit to ComfyUI
     client = _comfyui_client()

@@ -17,6 +17,7 @@ DEFAULT_EMBED_WORKFLOW_METADATA = True
 DEFAULT_TEMPLATE_TOKEN_ENABLED = False
 DEFAULT_TEMPLATE_TOKEN_MAX_USES = 50
 DEFAULT_TEMPLATE_TOKEN_TTL_HOURS = 12.0
+DEFAULT_TEMPLATE_AUTHORING_GUIDE_ENABLED = True
 # Max tasks allowed in the ComfyUI queue (running + pending) before run_template
 # is rejected. <= 0 (including the default -1) means unlimited.
 DEFAULT_MAX_CONCURRENCY = -1
@@ -32,6 +33,102 @@ _runtime_comfyui_api_url: str | None = None
 _runtime_template_token_enabled: bool | None = None
 _runtime_template_token_max_uses: int | None = None
 _runtime_template_token_ttl_hours: float | None = None
+_runtime_template_authoring_guide_enabled: bool | None = None
+
+
+def get_settings_file_path() -> Path:
+    """Public path of the plugin's persisted UI settings file."""
+    return _settings_file_path()
+
+
+def _settings_file_path() -> Path:
+    """Location of the plugin's persisted UI settings file."""
+    if _config_path_override is not None:
+        return _config_path_override.parent / "mcp_settings.json"
+    env_path = os.environ.get("MCP_SETTINGS_FILE")
+    if env_path:
+        return Path(env_path).expanduser()
+    return BASE_DIR / "mcp_settings.json"
+
+
+def _read_persisted_settings() -> dict:
+    try:
+        path = _settings_file_path()
+        if not path.exists():
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _reset_runtime_settings() -> None:
+    global _runtime_run_template_timeout
+    global _runtime_update_doc_enabled
+    global _runtime_max_concurrency
+    global _runtime_embed_workflow_metadata
+    global _runtime_template_token_enabled
+    global _runtime_template_token_max_uses
+    global _runtime_template_token_ttl_hours
+    global _runtime_template_authoring_guide_enabled
+    _runtime_run_template_timeout = None
+    _runtime_update_doc_enabled = None
+    _runtime_max_concurrency = None
+    _runtime_embed_workflow_metadata = None
+    _runtime_template_token_enabled = None
+    _runtime_template_token_max_uses = None
+    _runtime_template_token_ttl_hours = None
+    _runtime_template_authoring_guide_enabled = None
+
+
+def _apply_persisted_settings() -> None:
+    """Load persisted UI settings into the runtime override slots."""
+    global _runtime_run_template_timeout
+    global _runtime_update_doc_enabled
+    global _runtime_max_concurrency
+    global _runtime_embed_workflow_metadata
+    global _runtime_template_token_enabled
+    global _runtime_template_token_max_uses
+    global _runtime_template_token_ttl_hours
+    global _runtime_template_authoring_guide_enabled
+    data = _read_persisted_settings()
+    if not data:
+        return
+    if "run_template_timeout" in data:
+        timeout = _to_float(data.get("run_template_timeout"), 0)
+        if timeout > 0:
+            _runtime_run_template_timeout = timeout
+    if "update_doc_enabled" in data:
+        _runtime_update_doc_enabled = _to_bool(data.get("update_doc_enabled"), True)
+    if "embed_workflow_metadata" in data:
+        _runtime_embed_workflow_metadata = _to_bool(
+            data.get("embed_workflow_metadata"), DEFAULT_EMBED_WORKFLOW_METADATA
+        )
+    if "max_concurrency" in data:
+        max_concurrency = _to_int(data.get("max_concurrency"), -1)
+        if max_concurrency == -1 or max_concurrency > 0:
+            _runtime_max_concurrency = max_concurrency
+    if "template_token_enabled" in data:
+        _runtime_template_token_enabled = _to_bool(
+            data.get("template_token_enabled"), DEFAULT_TEMPLATE_TOKEN_ENABLED
+        )
+    if "template_token_max_uses" in data:
+        max_uses = _to_int(
+            data.get("template_token_max_uses"), DEFAULT_TEMPLATE_TOKEN_MAX_USES
+        )
+        if max_uses > 0:
+            _runtime_template_token_max_uses = max_uses
+    if "template_token_ttl_hours" in data:
+        ttl = _to_float(
+            data.get("template_token_ttl_hours"), DEFAULT_TEMPLATE_TOKEN_TTL_HOURS
+        )
+        if ttl > 0:
+            _runtime_template_token_ttl_hours = ttl
+    if "template_authoring_guide_enabled" in data:
+        _runtime_template_authoring_guide_enabled = _to_bool(
+            data.get("template_authoring_guide_enabled"),
+            DEFAULT_TEMPLATE_AUTHORING_GUIDE_ENABLED,
+        )
 
 
 def configure(config_path: str | os.PathLike[str] | None = None) -> None:
@@ -40,6 +137,8 @@ def configure(config_path: str | os.PathLike[str] | None = None) -> None:
     _config_path_override = Path(config_path).expanduser() if config_path else None
     _loaded_config = None
     _loaded_config_dir = None
+    _reset_runtime_settings()
+    _apply_persisted_settings()
 
 
 def _candidate_config_path() -> Path | None:
@@ -297,3 +396,49 @@ def set_template_token_ttl_hours(value: float) -> float:
     global _runtime_template_token_ttl_hours
     _runtime_template_token_ttl_hours = float(value)
     return _runtime_template_token_ttl_hours
+
+
+def get_template_authoring_guide_enabled() -> bool:
+    """Whether the get_template_authoring_guide MCP tool is exposed."""
+    if _runtime_template_authoring_guide_enabled is not None:
+        return _runtime_template_authoring_guide_enabled
+    value = os.environ.get("MCP_TEMPLATE_AUTHORING_GUIDE_ENABLED")
+    if value is None:
+        value = _section("mcp").get(
+            "templateAuthoringGuideEnabled", DEFAULT_TEMPLATE_AUTHORING_GUIDE_ENABLED
+        )
+    return _to_bool(value, DEFAULT_TEMPLATE_AUTHORING_GUIDE_ENABLED)
+
+
+def set_template_authoring_guide_enabled(value: bool) -> bool:
+    """Override whether the authoring guide tool is exposed."""
+    global _runtime_template_authoring_guide_enabled
+    _runtime_template_authoring_guide_enabled = bool(value)
+    return _runtime_template_authoring_guide_enabled
+
+
+def get_runtime_settings() -> dict[str, Any]:
+    """Return all UI-editable runtime settings as one mapping."""
+    return {
+        "run_template_timeout": get_run_template_timeout(),
+        "update_doc_enabled": get_update_doc_enabled(),
+        "embed_workflow_metadata": get_embed_workflow_metadata(),
+        "max_concurrency": get_max_concurrency(),
+        "template_token_enabled": get_template_token_enabled(),
+        "template_token_max_uses": get_template_token_max_uses(),
+        "template_token_ttl_hours": get_template_token_ttl_hours(),
+        "template_authoring_guide_enabled": get_template_authoring_guide_enabled(),
+    }
+
+
+def persist_runtime_settings(target_path: Path | None = None) -> dict[str, Any]:
+    """Write current runtime settings to the plugin settings file."""
+    values = get_runtime_settings()
+    path = Path(target_path) if target_path is not None else _settings_file_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(values, indent=2, ensure_ascii=False), encoding="utf-8")
+    return values
+
+
+# Load persisted UI settings when the module is first imported (plugin mode).
+_apply_persisted_settings()

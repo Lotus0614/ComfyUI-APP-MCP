@@ -25,8 +25,9 @@ Check:
 
 1. The workflow was saved to the ComfyUI server through **Save**.
 2. The workflow was not only exported locally through **Export**.
-3. The workflow was created as a template in **Settings → MCP Server → Templates**.
+3. The template was created in the management panel: click the plugin icon in the top toolbar → **Templates** → **+ New from Workflow**.
 4. The template is not disabled. Disabled templates do not appear in `list_templates()`.
+5. After upgrading from an older version, check the ComfyUI startup log for `[Migration]` errors if legacy templates were not migrated automatically.
 
 ## Workflow Not Found When Creating a Template
 
@@ -42,23 +43,26 @@ For standalone deployments, you can also set `comfyui.apiUrl` in `mcp.config.jso
 
 ## Outputs Are Empty
 
-Check that output nodes are marked in App Builder. Templates prefer `linearData.outputs` from the workflow.
+Check that the template editor's **Output Bindings** include the output node. Outputs are extracted per node `api_key` from ComfyUI execution results, so the node should expose a saved image/audio/text output.
 
-If output settings changed, click **Refresh** on the same-name template.
+If the output node or workflow changed, open the template and click **Regenerate API Prompt** (or **Reload from Workflow**), then re-bind the output node.
 
 ## Random Seed Does Not Work
 
-Name the input `seed` if it should be randomized automatically. Runtime fills it automatically, `get_template()` does not expose it, and AI clients do not need to pass it.
+Name the widget or its public input name `seed` if it should be randomized automatically. Runtime fills it automatically, `get_template()` does not expose it, and AI clients do not need to pass it.
+
+You can also set `"auto_random": true` on that input in the template JSON. Inputs other than `seed` are not randomized by default.
 
 ## Parameter Mapping Errors
 
-If ComfyUI reports `value_not_in_list`, widget value mapping is likely stale or misaligned.
+If ComfyUI reports `value_not_in_list`, a binding is likely invalid or the node's available options changed.
 
 Try:
 
-1. Restart ComfyUI so the plugin reloads node definitions.
-2. Click **Refresh** on the template.
-3. Ask the AI to call `get_template()` again.
+1. Open the template editor and click **Reload from Workflow** (or **Regenerate API Prompt** in the list) and check for invalid bindings.
+2. If workflow nodes or widgets were renamed/removed, remove the invalid binding or re-tick the widget and save.
+3. Restart ComfyUI so the plugin reloads node definitions.
+4. Ask the AI to call `get_template()` again.
 
 ## Remote Access Returns 421
 
@@ -104,4 +108,4 @@ A `run_template(wait=true)` timeout does not mean the task failed. Use the retur
 get_template_result(name, run_id, wait=true)
 ```
 
-The default wait time can be changed in **Settings → MCP Server → Execution → Run Template Timeout**.
+The default wait time can be changed in the management panel under **Settings → Runtime settings → Run Template Timeout**.

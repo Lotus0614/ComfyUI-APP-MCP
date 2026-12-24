@@ -1,68 +1,99 @@
-import { api } from '../../../scripts/api.js';
-
-const I18N_NAMESPACE = 'comfyuiMcpServer';
-
 const I18N = {
     en: {
+        toolbarTooltip: 'MCP Templates & Settings',
+        panelTitle: 'MCP Templates & Settings',
+        navTemplates: 'Templates',
+        navSettings: 'Settings',
+        close: 'Close (Esc)',
+        cancel: 'Cancel',
+        save: 'Save',
+        saving: 'Saving...',
+        saved: 'Saved',
+        loading: 'Loading...',
         refresh: 'Refresh',
-        createFromWorkflow: 'Create from Workflow',
-        autoExtractTemplates: 'Auto Extract Templates',
-        batchRefreshTemplates: 'Batch Refresh Templates',
-        exportTemplates: 'Export Templates',
-        details: 'Details',
+        refreshFromWorkflow: 'Reload from workflow',
+        refreshingFromWorkflow: 'Loading workflow and API prompt...',
+        reloadDone: 'Workflow and API prompt reloaded; bindings were matched',
+        reloadFailed: 'Reload failed: {message}',
+        back: 'Back',
+        error: 'Error: {message}',
+        none: 'none',
+        templateCounts: '{inputs} in / {outputs} out',
+        disabled: 'disabled',
+        searchTemplates: 'Search templates...',
+        noTemplates: 'No templates yet. Click "New from workflow" to create one.',
+        newFromWorkflow: 'New from workflow',
+        edit: 'Edit',
         enable: 'Enable',
         disable: 'Disable',
         delete: 'Delete',
-        close: 'Close',
-        cancel: 'Cancel',
-        createTemplate: 'Create Template',
-        working: 'Working...',
-        exporting: 'Exporting...',
-        loading: 'Loading...',
-        searchTemplates: 'Search templates...',
-        templateSummary: '{shown}/{total} templates',
-        noTemplates:
-            'No templates yet. Click "Create from Workflow" to create one.',
-        templateCounts: '{inputs} in / {outputs} out',
-        disabled: 'disabled',
-        updateFailed: 'Update failed: {message}',
-        refreshFailed: 'Refresh failed: {message}',
         deleteConfirm: 'Delete template "{name}"?',
-        error: 'Error: {message}',
-        scanningWorkflows:
-            'Scanning workflows and creating missing templates...',
-        generatingApiPrompts: 'Generating API prompts for {count} templates...',
-        autoExtractComplete:
-            'Auto extract complete: {created} created, {skipped} skipped, {failed} failed.',
-        generatedApiPrompts: ' Generated API prompts for {count} templates.',
-        autoExtractFailed: 'Auto extract failed: {message}',
-        refreshingTemplates:
-            'Refreshing all existing templates from workflows...',
-        batchRefreshComplete:
-            'Batch refresh complete: {refreshed} refreshed, {skipped} skipped, {failed} failed.',
-        batchRefreshFailed: 'Batch refresh failed: {message}',
-        exportFailed: 'Export failed: {message}',
-        inputsParameters: 'Inputs (parameters):',
-        noInputsConfigured: 'No inputs configured',
-        outputs: 'Outputs:',
-        noOutputsConfigured: 'No outputs configured',
-        createTemplateFromWorkflow: 'Create Template from Workflow',
-        workflow: 'Workflow:',
-        searchWorkflows: 'Search workflows...',
-        noMatchingWorkflows: 'No matching workflows',
+        deleteFailed: 'Delete failed: {message}',
+        refreshApiPrompt: 'Regenerate API prompt',
+        refreshApiPromptDone: 'API prompt regenerated',
+        refreshApiPromptFailed: 'Regenerate failed: {message}',
+        loadTemplatesFailed: 'Failed to load templates: {message}',
+        loadWorkflowsFailed: 'Failed to load workflows: {message}',
         noWorkflowsFound: 'No workflows found',
-        errorLoadingWorkflows: 'Error loading workflows',
-        analyzingWorkflow: 'Analyzing workflow...',
-        description: 'Description:',
-        autoDetectedInputs: 'Auto-detected inputs ({count}):',
-        autoDetectedOutputs: 'Auto-detected outputs',
-        none: 'none',
-        failedCreateTemplate: 'Failed to create template: {message}',
-        templatesSetting: 'Templates',
-        templatesTooltip: 'Create and manage MCP templates from workflows',
-        nodeLabel: 'node',
-        defaultLabel: 'default',
-        creating: 'Creating...',
+        searchWorkflows: 'Search workflows...',
+        createFromWorkflowTitle: 'Create template from workflow',
+        workflow: 'Workflow',
+        loadWorkflowAndBind: 'Load and bind',
+        convertingWorkflow: 'Converting workflow to API prompt...',
+        inspectFailed: 'Failed to inspect workflow: {message}',
+        noNodes: 'No bindable nodes found.',
+        editorTitleNew: 'New template: {name}',
+        editorTitleEdit: 'Edit template: {name}',
+        tabBasic: 'Basic',
+        tabInputs: 'Inputs',
+        tabOutputs: 'Outputs',
+        tabDocs: 'Docs',
+        templateName: 'Template name',
+        titleField: 'Title',
+        descriptionField: 'Description',
+        basicHint: 'Template name is used as the template identifier and cannot be changed after creation.',
+        nodesCatalog: 'Workflow nodes',
+        searchNodes: 'Search nodes by title, class or key...',
+        widgetName: 'Widget',
+        displayName: 'Display name',
+        typeLabel: 'Type',
+        defaultValue: 'Default',
+        autoRandom: 'Auto random',
+        autoRandomHint: 'Generate a fresh random value for each run unless caller provides it',
+        minLabel: 'min',
+        maxLabel: 'max',
+        stepLabel: 'step',
+        optionsLabel: 'options',
+        subgraphNode: 'subgraph',
+        selectedInputs: 'Bound inputs ({count})',
+        selectedOutputs: 'Bound outputs ({count})',
+        noInputsSelected: 'No inputs bound yet. Select widgets from the node list.',
+        noOutputsSelected: 'No outputs bound yet. Select nodes from the node list.',
+        invalidBinding: 'not found in current API prompt',
+        remove: 'Remove',
+        nodeOutputs: 'Output slots: {slots}',
+        noOutputSlots: 'no output metadata',
+        duplicateName: 'Duplicate display name "{name}", renamed automatically',
+        docsList: 'Documentation sections',
+        addDoc: 'Add document',
+        newDocTitle: 'New document',
+        docTitlePlaceholder: 'Document title',
+        docContentPlaceholder: 'Markdown content...',
+        noDocs: 'No documentation sections. Click "Add document" to create one.',
+        deleteDocConfirm: 'Delete document "{title}"?',
+        saveTemplate: 'Save template',
+        templateSaved: 'Template saved',
+        saveFailed: 'Save failed: {message}',
+        validationName: 'Template name is required',
+        validationInputs: 'Every bound input needs a display name',
+        validationOutputs: 'Every bound output needs a display name',
+        validationNoApiPrompt: 'Missing API prompt; reload from workflow first.',
+        // Settings page
+        settingsRuntime: 'Runtime settings',
+        settingsMaintenance: 'Maintenance',
+        settingsSave: 'Save settings',
+        settingsSaved: 'Settings saved',
+        settingsLoadFailed: 'Failed to load settings: {message}',
         runTemplateTimeoutSetting: 'Run Template Timeout',
         runTemplateTimeoutTooltip:
             'Default wait timeout in seconds when wait=true (applies to run_template and get_template_result)',
@@ -78,13 +109,15 @@ const I18N = {
         updateDocEnabledSetting: 'Enable Update Template Doc',
         updateDocEnabledTooltip:
             'Allow the update_template_doc MCP tool to modify template documentation',
+        authoringGuideEnabledSetting: 'Expose Template Authoring Guide Tool',
+        authoringGuideEnabledTooltip:
+            'Expose the get_template_authoring_guide MCP tool, which returns a skill-style guide for creating and modifying templates',
         embedWorkflowMetadataSetting: 'Embed Workflow in Images',
         embedWorkflowMetadataTooltip:
-            'Embed the executed workflow and API prompt into generated image metadata',
+            'Embed the raw workflow and API prompt into generated image metadata',
         maxConcurrencySetting: 'Max Concurrent Runs',
         maxConcurrencyTooltip:
             'Max tasks allowed in the ComfyUI queue (running + pending) before run_template is rejected. -1 = unlimited.',
-        clearUploadCacheSetting: 'Clear MCP Upload Cache',
         uploadCacheTooltip:
             'Uploaded images are stored in the ComfyUI input/mcp_cache directory. This clears all files in that dedicated cache.',
         clearUploadCache: 'Clear All Uploaded Images',
@@ -95,64 +128,102 @@ const I18N = {
             'Deleted {deleted} item(s). Cache directory: {directory}',
         clearUploadCacheFailed: 'Could not delete {count} item(s).',
         clearUploadCacheError: 'Clear failed: {message}',
+        clear: 'Clear',
     },
     zh: {
+        toolbarTooltip: 'MCP 模板与设置',
+        panelTitle: 'MCP 模板与设置',
+        navTemplates: '模板',
+        navSettings: '设置',
+        close: '关闭 (Esc)',
+        cancel: '取消',
+        save: '保存',
+        saving: '保存中...',
+        saved: '已保存',
+        loading: '加载中...',
         refresh: '刷新',
-        createFromWorkflow: '从工作流创建',
-        autoExtractTemplates: '自动提取模板',
-        batchRefreshTemplates: '批量刷新模板',
-        exportTemplates: '导出模板',
-        details: '详情',
+        refreshFromWorkflow: '从工作流重新加载',
+        refreshingFromWorkflow: '正在加载工作流并转换 API Prompt...',
+        reloadDone: '已重新加载工作流与 API Prompt，并匹配了已有绑定',
+        reloadFailed: '重新加载失败：{message}',
+        back: '返回',
+        error: '错误：{message}',
+        none: '无',
+        templateCounts: '{inputs} 输入 / {outputs} 输出',
+        disabled: '已禁用',
+        searchTemplates: '搜索模板...',
+        noTemplates: '暂无模板。点击“从工作流新建”创建模板。',
+        newFromWorkflow: '从工作流新建',
+        edit: '编辑',
         enable: '启用',
         disable: '禁用',
         delete: '删除',
-        close: '关闭',
-        cancel: '取消',
-        createTemplate: '创建模板',
-        working: '处理中...',
-        exporting: '导出中...',
-        loading: '加载中...',
-        searchTemplates: '搜索模板...',
-        templateSummary: '显示 {shown}/{total} 个模板',
-        noTemplates: '暂无模板。点击“从工作流创建”来创建模板。',
-        templateCounts: '{inputs} 输入 / {outputs} 输出',
-        disabled: '已禁用',
-        updateFailed: '更新失败：{message}',
-        refreshFailed: '刷新失败：{message}',
         deleteConfirm: '删除模板“{name}”？',
-        error: '错误：{message}',
-        scanningWorkflows: '正在扫描工作流并创建缺失模板...',
-        generatingApiPrompts: '正在为 {count} 个模板生成 API Prompt...',
-        autoExtractComplete:
-            '自动提取完成：创建 {created} 个，跳过 {skipped} 个，失败 {failed} 个。',
-        generatedApiPrompts: ' 已为 {count} 个模板生成 API Prompt。',
-        autoExtractFailed: '自动提取失败：{message}',
-        refreshingTemplates: '正在从工作流批量刷新已有模板...',
-        batchRefreshComplete:
-            '批量刷新完成：刷新 {refreshed} 个，跳过 {skipped} 个，失败 {failed} 个。',
-        batchRefreshFailed: '批量刷新失败：{message}',
-        exportFailed: '导出失败：{message}',
-        inputsParameters: '输入（参数）：',
-        noInputsConfigured: '未配置输入',
-        outputs: '输出：',
-        noOutputsConfigured: '未配置输出',
-        createTemplateFromWorkflow: '从工作流创建模板',
-        workflow: '工作流：',
-        searchWorkflows: '搜索工作流...',
-        noMatchingWorkflows: '没有匹配的工作流',
+        deleteFailed: '删除失败：{message}',
+        refreshApiPrompt: '重新生成 API Prompt',
+        refreshApiPromptDone: 'API Prompt 已重新生成',
+        refreshApiPromptFailed: '重新生成失败：{message}',
+        loadTemplatesFailed: '加载模板失败：{message}',
+        loadWorkflowsFailed: '加载工作流失败：{message}',
         noWorkflowsFound: '未找到工作流',
-        errorLoadingWorkflows: '加载工作流失败',
-        analyzingWorkflow: '正在分析工作流...',
-        description: '描述：',
-        autoDetectedInputs: '自动检测到的输入（{count}）：',
-        autoDetectedOutputs: '自动检测到的输出',
-        none: '无',
-        failedCreateTemplate: '创建模板失败：{message}',
-        templatesSetting: '模板',
-        templatesTooltip: '从工作流创建和管理 MCP 模板',
-        nodeLabel: '节点',
-        defaultLabel: '默认值',
-        creating: '创建中...',
+        searchWorkflows: '搜索工作流...',
+        createFromWorkflowTitle: '从工作流创建模板',
+        workflow: '工作流',
+        loadWorkflowAndBind: '加载并绑定',
+        convertingWorkflow: '正在将工作流转换为 API Prompt...',
+        inspectFailed: '解析工作流失败：{message}',
+        noNodes: '没有可绑定的节点。',
+        editorTitleNew: '新建模板：{name}',
+        editorTitleEdit: '编辑模板：{name}',
+        tabBasic: '基本信息',
+        tabInputs: '输入绑定',
+        tabOutputs: '输出绑定',
+        tabDocs: '模板文档',
+        templateName: '模板名',
+        titleField: '标题',
+        descriptionField: '描述',
+        basicHint: '模板名是模板标识，创建后不可修改。',
+        nodesCatalog: '工作流节点',
+        searchNodes: '按标题、类名或 key 搜索节点...',
+        widgetName: '控件',
+        displayName: '对外名称',
+        typeLabel: '类型',
+        defaultValue: '默认值',
+        autoRandom: '随机生成',
+        autoRandomHint: '每次运行时自动生成新的随机值（调用方显式传值时以其为准）',
+        minLabel: '最小',
+        maxLabel: '最大',
+        stepLabel: '步长',
+        optionsLabel: '选项',
+        subgraphNode: '子图',
+        selectedInputs: '已绑定输入（{count}）',
+        selectedOutputs: '已绑定输出（{count}）',
+        noInputsSelected: '还没有绑定输入。在节点列表中勾选控件。',
+        noOutputsSelected: '还没有绑定输出。在节点列表中勾选节点。',
+        invalidBinding: '在当前 API Prompt 中不存在',
+        remove: '移除',
+        nodeOutputs: '输出槽：{slots}',
+        noOutputSlots: '无输出信息',
+        duplicateName: '显示名“{name}”重复，已自动改名',
+        docsList: '文档章节',
+        addDoc: '添加文档',
+        newDocTitle: '新文档',
+        docTitlePlaceholder: '文档标题',
+        docContentPlaceholder: 'Markdown 内容...',
+        noDocs: '还没有模板文档。点击“添加文档”创建。',
+        deleteDocConfirm: '删除文档“{title}”？',
+        saveTemplate: '保存模板',
+        templateSaved: '模板已保存',
+        saveFailed: '保存失败：{message}',
+        validationName: '模板名不能为空',
+        validationInputs: '每个绑定的输入都需要对外名称',
+        validationOutputs: '每个绑定的输出都需要对外名称',
+        validationNoApiPrompt: '缺少 API Prompt，请先从工作流重新加载。',
+        settingsRuntime: '运行设置',
+        settingsMaintenance: '维护',
+        settingsSave: '保存设置',
+        settingsSaved: '设置已保存',
+        settingsLoadFailed: '加载设置失败：{message}',
         runTemplateTimeoutSetting: '模板运行超时',
         runTemplateTimeoutTooltip:
             'wait=true 时的默认等待超时秒数（适用于 run_template 和 get_template_result）',
@@ -168,13 +239,15 @@ const I18N = {
         updateDocEnabledSetting: '启用更新模板文档',
         updateDocEnabledTooltip:
             '允许 update_template_doc MCP 工具修改模板文档',
+        authoringGuideEnabledSetting: '暴露模板编写指南工具',
+        authoringGuideEnabledTooltip:
+            '向 Agent 暴露 get_template_authoring_guide 工具，返回如何从工作流创建和修改模板的说明文档',
         embedWorkflowMetadataSetting: '图片嵌入工作流',
         embedWorkflowMetadataTooltip:
-            '将本次执行的工作流和 API Prompt 写入生成图片的元数据',
+            '将原始工作流和 API Prompt 写入生成图片的元数据',
         maxConcurrencySetting: '最大同时运行数量',
         maxConcurrencyTooltip:
             '允许同时在 ComfyUI 队列中（运行中 + 排队中）的最大任务数，超过则 run_template 立即返回错误。-1 表示不限制。',
-        clearUploadCacheSetting: '清除 MCP 上传图片缓存',
         uploadCacheTooltip:
             '上传的图片保存在 ComfyUI/input/mcp_cache 目录。此操作会清除该专用缓存目录中的所有文件。',
         clearUploadCache: '一键清除所有上传图片',
@@ -185,45 +258,15 @@ const I18N = {
             '已删除 {deleted} 个项目。缓存目录：{directory}',
         clearUploadCacheFailed: '有 {count} 个项目删除失败。',
         clearUploadCacheError: '清除失败：{message}',
+        clear: '清除',
     },
 };
 
-let comfyI18n = null;
-let locale = normalizeLocale(navigator.language);
-
-try {
-    const i18nModule = await import('../../../scripts/i18n.js');
-    if (i18nModule.i18n?.global?.mergeLocaleMessage) {
-        const comfyMessages = {
-            en: I18N.en,
-            'en-US': I18N.en,
-            zh: I18N.zh,
-            'zh-CN': I18N.zh,
-        };
-        for (const [language, messages] of Object.entries(comfyMessages)) {
-            i18nModule.i18n.global.mergeLocaleMessage(language, {
-                [I18N_NAMESPACE]: messages,
-            });
-        }
-        comfyI18n = i18nModule;
-    }
-} catch {
-    // Older ComfyUI builds do not expose the native i18n module to extensions.
-}
-
-try {
-    locale = normalizeLocale(await api.getSetting('Comfy.Locale'));
-} catch (e) {
-    console.warn('[MCP] Failed to read Comfy.Locale, using browser locale:', e);
-}
-
-function normalizeLocale(nextLocale) {
-    return String(nextLocale || '')
-        .toLowerCase()
-        .startsWith('zh')
-        ? 'zh'
-        : 'en';
-}
+let locale = String(navigator.language || '')
+    .toLowerCase()
+    .startsWith('zh')
+    ? 'zh'
+    : 'en';
 
 function formatMessage(value, params = {}) {
     return value.replace(/\{(\w+)\}/g, (_, name) =>
@@ -233,22 +276,5 @@ function formatMessage(value, params = {}) {
 
 export function t(key, params = {}) {
     const value = I18N[locale]?.[key] ?? I18N.en[key] ?? key;
-    const comfyKey = `${I18N_NAMESPACE}.${key}`;
-    if (comfyI18n?.te?.(comfyKey)) {
-        return String(comfyI18n.t(comfyKey, params));
-    }
     return formatMessage(value, params);
-}
-
-export async function updateLocale() {
-    try {
-        const nextLocale = normalizeLocale(await api.getSetting('Comfy.Locale'));
-        if (nextLocale !== locale) {
-            locale = nextLocale;
-            return true;
-        }
-    } catch (e) {
-        console.warn('[MCP] Failed to refresh Comfy.Locale:', e);
-    }
-    return false;
 }

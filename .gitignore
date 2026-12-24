@@ -2,5 +2,7 @@ __pycache__/
 *.pyc
 *.pyo
 mcp_enabled.json
+mcp_settings.json
 *.zip
 templates/
+.workbuddy/

@@ -30,6 +30,7 @@ def _setting_getters() -> dict[str, callable]:
         "template_token_enabled": config.get_template_token_enabled,
         "template_token_max_uses": config.get_template_token_max_uses,
         "template_token_ttl_hours": config.get_template_token_ttl_hours,
+        "template_authoring_guide_enabled": config.get_template_authoring_guide_enabled,
     }
 
 
@@ -42,6 +43,7 @@ def _setting_setters() -> dict[str, callable]:
         "template_token_enabled": config.set_template_token_enabled,
         "template_token_max_uses": config.set_template_token_max_uses,
         "template_token_ttl_hours": config.set_template_token_ttl_hours,
+        "template_authoring_guide_enabled": config.set_template_authoring_guide_enabled,
     }
 
 
@@ -96,6 +98,88 @@ def _request_comfyui_url(request: web.Request) -> str:
     return f"{scheme}://{host}"
 
 
+def _coerce_setting_value(key: str, raw_value):
+    """Coerce/validate one runtime setting value. Returns (value, error)."""
+    if key == "run_template_timeout":
+        try:
+            value = float(raw_value)
+        except (TypeError, ValueError):
+            return None, "value must be a number"
+        if value <= 0:
+            return None, "value must be greater than 0"
+        return value, None
+    if key in {"max_concurrency", "template_token_max_uses"}:
+        try:
+            value = int(raw_value)
+        except (TypeError, ValueError):
+            return None, "value must be an integer"
+        if key == "max_concurrency" and value != -1 and value <= 0:
+            return None, "value must be -1 (unlimited) or a positive integer"
+        if key == "template_token_max_uses" and value <= 0:
+            return None, "value must be a positive integer"
+        return value, None
+    if key == "template_token_ttl_hours":
+        try:
+            value = float(raw_value)
+        except (TypeError, ValueError):
+            return None, "value must be a number"
+        if value <= 0:
+            return None, "value must be greater than 0"
+        return value, None
+    if key in {
+        "update_doc_enabled",
+        "embed_workflow_metadata",
+        "template_token_enabled",
+        "template_authoring_guide_enabled",
+    }:
+        if isinstance(raw_value, bool):
+            return raw_value, None
+        return str(raw_value).strip().lower() not in {"0", "false", "no", "off"}, None
+    return raw_value, None
+
+
+def _persist_settings_best_effort() -> None:
+    try:
+        config.persist_runtime_settings()
+    except Exception as e:
+        logger.warning(f"[MCP] Failed to persist runtime settings: {e}")
+
+
+@PromptServer.instance.routes.get(f"{API_PREFIX}/settings")
+async def get_all_runtime_settings(request):
+    """Return every UI-editable runtime setting."""
+    return web.json_response({"settings": config.get_runtime_settings()})
+
+
+@PromptServer.instance.routes.post(f"{API_PREFIX}/settings")
+async def set_all_runtime_settings(request):
+    """Update several runtime settings in one request."""
+    data, error = await _read_json_body(request)
+    if error:
+        return error
+    values = data.get("values")
+    if not isinstance(values, dict):
+        return web.json_response({"error": "values must be an object"}, status=400)
+
+    setters = _setting_setters()
+    pending = {}
+    for key, raw_value in values.items():
+        setter = setters.get(key)
+        if setter is None:
+            return web.json_response({"error": f"Unknown setting: {key}"}, status=400)
+        value, err = _coerce_setting_value(key, raw_value)
+        if err:
+            return web.json_response({"error": f"{key}: {err}"}, status=400)
+        pending[key] = value
+
+    for key, value in pending.items():
+        setters[key](value)
+    if any(key.startswith("template_token_") for key in pending):
+        template_token_store.clear()
+    _persist_settings_best_effort()
+    return web.json_response({"settings": config.get_runtime_settings()})
+
+
 @PromptServer.instance.routes.get(f"{API_PREFIX}/settings/{{key}}")
 async def get_runtime_setting(request):
     """Read a runtime setting value."""
@@ -108,62 +192,23 @@ async def get_runtime_setting(request):
 
 @PromptServer.instance.routes.post(f"{API_PREFIX}/settings/{{key}}")
 async def set_runtime_setting(request):
-    """Update a runtime setting from frontend settings."""
+    """Update a single runtime setting."""
     key = request.match_info["key"]
     setter = _setting_setters().get(key)
     if setter is None:
         return web.json_response({"error": f"Unknown setting: {key}"}, status=404)
 
-    try:
-        data = await request.json()
-    except Exception as e:
-        return web.json_response({"error": f"Invalid JSON: {e}"}, status=400)
-
-    raw_value = data.get("value")
-
-    # Dispatch by key for type coercion
-    if key == "run_template_timeout":
-        try:
-            value = float(raw_value)
-        except (TypeError, ValueError):
-            return web.json_response({"error": "value must be a number"}, status=400)
-        if value <= 0:
-            return web.json_response({"error": "value must be greater than 0"}, status=400)
-    elif key in {"max_concurrency", "template_token_max_uses"}:
-        try:
-            value = int(raw_value)
-        except (TypeError, ValueError):
-            return web.json_response({"error": "value must be an integer"}, status=400)
-        if key == "max_concurrency" and value != -1 and value <= 0:
-            return web.json_response(
-                {"error": "value must be -1 (unlimited) or a positive integer"}, status=400
-            )
-        if key == "template_token_max_uses" and value <= 0:
-            return web.json_response(
-                {"error": "value must be a positive integer"}, status=400
-            )
-    elif key == "template_token_ttl_hours":
-        try:
-            value = float(raw_value)
-        except (TypeError, ValueError):
-            return web.json_response({"error": "value must be a number"}, status=400)
-        if value <= 0:
-            return web.json_response({"error": "value must be greater than 0"}, status=400)
-    elif key in {
-        "update_doc_enabled",
-        "embed_workflow_metadata",
-        "template_token_enabled",
-    }:
-        if isinstance(raw_value, bool):
-            value = raw_value
-        else:
-            value = str(raw_value).strip().lower() not in {"0", "false", "no", "off"}
-    else:
-        value = raw_value
+    data, error = await _read_json_body(request)
+    if error:
+        return error
+    value, err = _coerce_setting_value(key, data.get("value"))
+    if err:
+        return web.json_response({"error": err}, status=400)
 
     updated = setter(value)
     if key.startswith("template_token_"):
         template_token_store.clear()
+    _persist_settings_best_effort()
     return web.json_response({"key": key, "value": updated})
 
 
@@ -251,66 +296,37 @@ async def _read_json_body(request: web.Request):
 
 @PromptServer.instance.routes.post(f"{API_PREFIX}/templates")
 async def create_template(request):
-    """Create a template from a workflow."""
+    """Create a template from the frontend binding editor."""
     data, error = await _read_json_body(request)
     if error:
         return error
     name = data.get("name")
+    api_prompt = data.get("api_prompt")
+    if not name:
+        return web.json_response({"error": "name is required"}, status=400)
+    if not isinstance(api_prompt, dict) or not api_prompt:
+        return web.json_response(
+            {"error": "api_prompt is required (generate it from the workflow in the frontend)"},
+            status=400,
+        )
     workflow = data.get("workflow")
-    api_prompt = data.get("api_prompt")  # Pre-converted API format from frontend
-    if not name or not workflow:
-        return web.json_response({"error": "name and workflow required"}, status=400)
-    if not isinstance(workflow, dict) or "nodes" not in workflow:
-        return web.json_response({"error": "Invalid workflow content (missing nodes)"}, status=400)
+    if workflow is not None and not isinstance(workflow, dict):
+        return web.json_response({"error": "workflow must be an object"}, status=400)
     try:
-        template = await template_manager.save_template(name, workflow, api_prompt=api_prompt)
+        template = await template_manager.save_template(
+            name,
+            workflow=workflow,
+            api_prompt=api_prompt,
+            inputs=data.get("inputs"),
+            outputs=data.get("outputs"),
+            title=data.get("title", ""),
+            description=data.get("description", ""),
+            docs=data.get("docs"),
+            disabled=data.get("disabled", False),
+        )
     except ValueError as e:
         return web.json_response({"error": str(e)}, status=400)
     return web.json_response(template)
-
-
-@PromptServer.instance.routes.post(f"{API_PREFIX}/templates/auto-create")
-async def auto_create_templates(request):
-    """Create templates for workflows that contain a title markdown node."""
-    try:
-        client = _comfyui_client()
-        items = await client.list_user_data("workflows")
-    except Exception as e:
-        logger.error(f"[MCP] auto_create_templates: failed to list workflows: {e}")
-        return web.json_response({"error": str(e)}, status=500)
-
-    created = []
-    skipped = []
-    failed = []
-    needs_api_prompt = []
-
-    for item in items:
-        path = item.get("path", "") if isinstance(item, dict) else str(item)
-        if not path.endswith(".json"):
-            continue
-        name = path.removesuffix(".json")
-        if template_manager.get_template(name):
-            skipped.append({"name": name, "reason": "template exists"})
-            continue
-        try:
-            workflow = await client.get_workflow(name)
-            info = await template_manager.extract_template_info(workflow)
-            if not info.get("title"):
-                skipped.append({"name": name, "reason": "missing title markdown"})
-                continue
-            await template_manager.save_template(name, workflow)
-            created.append({"name": name, "title": info.get("title", "")})
-            needs_api_prompt.append(name)
-        except Exception as e:
-            logger.error(f"[MCP] auto_create_templates: failed for workflow '{name}': {e}")
-            failed.append({"name": name, "error": str(e)})
-
-    return web.json_response({
-        "created": created,
-        "skipped": skipped,
-        "failed": failed,
-        "needs_api_prompt": needs_api_prompt,
-    })
 
 
 @PromptServer.instance.routes.put(f"{API_PREFIX}/templates/{{name}}")
@@ -324,56 +340,6 @@ async def update_template(request):
     if not template:
         return web.json_response({"error": "Not found"}, status=404)
     return web.json_response(template)
-
-
-@PromptServer.instance.routes.post(f"{API_PREFIX}/templates/batch-refresh")
-async def batch_refresh_templates(request):
-    """Refresh all existing templates from current workflows."""
-    templates = template_manager.list_templates(include_disabled=True)
-    refreshed = []
-    skipped = []
-    failed = []
-    needs_api_prompt = []
-
-    for template_info in templates:
-        name = template_info.get("name", "")
-        if not name:
-            continue
-        try:
-            try:
-                workflow = await _comfyui_client().get_workflow(name)
-            except httpx.HTTPStatusError as e:
-                if e.response.status_code == 404:
-                    skipped.append({"name": name, "reason": "workflow not found"})
-                    continue
-                raise
-            info = await template_manager.extract_template_info(workflow)
-            # Check if template needs api_prompt generation
-            existing = template_manager.get_template(name)
-            has_api_prompt = existing and existing.get("api_prompt")
-            template = template_manager.update_template(name, {
-                "workflow": workflow,
-                "inputs": info.get("inputs", {}),
-                "outputs": info.get("outputs", {}),
-                "description": info.get("description", ""),
-                "title": info.get("title", ""),
-            })
-            if not template:
-                failed.append({"name": name, "error": "template not found"})
-                continue
-            refreshed.append({"name": name, "title": info.get("title", "")})
-            if not has_api_prompt:
-                needs_api_prompt.append(name)
-        except Exception as e:
-            logger.error(f"[MCP] batch_refresh_templates: failed for template '{name}': {e}")
-            failed.append({"name": name, "error": str(e)})
-
-    return web.json_response({
-        "refreshed": refreshed,
-        "skipped": skipped,
-        "failed": failed,
-        "needs_api_prompt": needs_api_prompt,
-    })
 
 
 @PromptServer.instance.routes.delete(f"{API_PREFIX}/templates/{{name}}")
@@ -424,28 +390,21 @@ async def template_result(request):
         return web.json_response({"error": str(e)}, status=500)
 
 
-@PromptServer.instance.routes.post(f"{API_PREFIX}/templates/extract")
-async def extract_template(request):
-    """Extract template info from a workflow (auto-detect inputs/README)."""
+@PromptServer.instance.routes.post(f"{API_PREFIX}/templates/inspect")
+async def inspect_template_bindings(request):
+    """Return bindable nodes/widgets/outputs for an api_prompt."""
+    data, error = await _read_json_body(request)
+    if error:
+        return error
+    api_prompt = data.get("api_prompt")
+    if not isinstance(api_prompt, dict) or not api_prompt:
+        return web.json_response({"error": "api_prompt must be a non-empty object"}, status=400)
     try:
-        data = await request.json()
+        node_defs = await template_manager._get_node_definitions()
+        nodes = template_manager.build_binding_catalog(api_prompt, node_defs)
+        return web.json_response({"nodes": nodes})
     except Exception as e:
-        logger.error(f"[MCP] extract_template: invalid JSON body: {e}")
-        return web.json_response({"error": f"Invalid JSON: {e}"}, status=400)
-    workflow = data.get("workflow")
-    if not workflow:
-        return web.json_response({"error": "workflow required"}, status=400)
-    if isinstance(workflow, str):
-        try:
-            workflow = json.loads(workflow)
-        except Exception as e:
-            logger.error(f"[MCP] extract_template: workflow is not valid JSON: {e}")
-            return web.json_response({"error": f"Invalid workflow JSON: {e}"}, status=400)
-    try:
-        info = await template_manager.extract_template_info(workflow)
-        return web.json_response(info)
-    except Exception as e:
-        logger.error(f"[MCP] extract_template error: {e}")
+        logger.error(f"[MCP] inspect_template_bindings error: {e}")
         return web.json_response({"error": str(e)}, status=500)
 
 

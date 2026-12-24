@@ -19,6 +19,8 @@
 | `list_templates()` | 列出可用模板，只返回名称和标题 |
 | `get_template(name)` | 获取模板输入、输出、描述和可读取文档标题 |
 | `read_template_doc(name, title)` | 读取模板文档中的指定章节 |
+| `update_template_doc(name, title, content, mode)` | 替换或追加模板文档章节（需在设置中开启） |
+| `get_template_authoring_guide()` | 返回纯文本模板编写指南（schema、创建/修改步骤与实际路径），受设置开关控制 |
 | `run_template(name, params, wait)` | 执行单个模板 |
 | `run_templates(pipeline, timeout_per_step)` | 一次顺序运行多个任务，用内联引用串联 |
 | `upload_image(source)` | 上传用户提供的新图片 |
@@ -47,11 +49,11 @@
 返回字段：
 
 - `name`：模板名称
-- `title`：模板标题，来自工作流中的 `title` Markdown Note
-- `description`：模板说明，来自 `description` Markdown Note
-- `inputs`：AI 可填写的公共参数，只包含类型、默认值和可用约束
+- `title`：模板标题（新建模板时可由工作流的 `title` Markdown Note 预填，之后存在模板 JSON 中）
+- `description`：模板说明（新建模板时可由 `description` Markdown Note 预填）
+- `inputs`：AI 可填写的公共参数，只包含基础类型（`string`/`number`/`boolean`/`object`/`array`）、默认值和可用约束
 - `outputs`：稳定的业务输出名称和类型，不暴露 ComfyUI 节点 ID
-- `docs`：可通过 `read_template_doc()` 读取的文档标题
+- `docs`：可通过 `read_template_doc()` 读取的模板文档标题列表
 - `template_token_required`：当前是否要求执行令牌
 - `template_token`：启用令牌保护时签发的执行令牌
 - `template_token_expires_at`、`template_token_max_uses`：令牌失效时间和最大使用次数
@@ -71,7 +73,7 @@
 - `name`：模板名称
 - `title`：文档标题，例如 `usage`、`examples`、`tips`
 
-建议把详细提示词规则、示例、注意事项放到 Markdown Note 中，通过 `description` 提醒 AI 在需要时读取。
+详细提示词规则、示例和注意事项可以放在模板的 **模板文档**（`docs`）中：在管理弹窗的模板编辑器「模板文档」页维护，或让 AI 调用 `update_template_doc()`（需开启「启用更新模板文档」），然后通过 `description` 提醒 AI 在需要时读取。
 
 ## `run_template(name, params, wait=true, template_token=null)`
 
@@ -88,7 +90,7 @@
 
 该令牌用于避免 Agent 在上下文压缩后复用旧模板信息，不是身份认证或访问控制机制。
 
-`wait=true` 时，默认等待超时由 **Settings → MCP Server → Execution → Run Template Timeout** 控制，默认 `120` 秒。
+`wait=true` 时，默认等待超时由管理弹窗的 **设置 → 运行设置 → 模板运行超时** 控制，默认 `120` 秒。
 
 ### 完成结果
 
@@ -306,17 +308,37 @@ result2 = run_template(
 
 ## ComfyUI 前端管理
 
-在 **Settings → MCP Server** 中：
+点击 ComfyUI 顶部工具栏的插件图标打开管理弹窗，所有模板管理和运行设置都在弹窗内完成。
 
-- **Execution → Run Template Timeout**：设置 `run_template(wait=true)` 默认等待超时
-- **Execution → Require Template Tokens**：要求执行前先调用 `get_template()` 获取令牌
-- **Execution → Template Token Max Uses / Lifetime**：设置令牌成功入队次数和有效小时数，任一先达到即失效
-- **Templates**：查看、刷新、启用、禁用、删除模板
-- **Auto Extract Templates**：扫描工作流，为包含 `title` Markdown Note 且尚未存在模板的工作流创建模板
-- **Batch Refresh Templates**：从同名工作流重新提取输入、输出、标题和描述
-- **Export Templates**：导出当前模板 JSON 为 `mcp-templates.zip`
+### 模板
 
-导出的压缩包只包含模板文件：
+- **模板列表**：搜索、**+ 从工作流新建**、**编辑**、**重新生成 API Prompt**、**启用/禁用**、**删除**
+- **从工作流新建**：选择 ComfyUI 已保存的工作流 -> 前端把工作流转成 API Prompt -> 进入绑定编辑器
+- **模板编辑器**：
+  - **基本信息**：模板名（创建后不可修改）、标题、描述
+  - **输入绑定**：左侧按标题/类名/key 搜索节点并勾选控件；右侧编辑对外名称和默认值。类型自动推断为 `string / number / boolean / object / array`，同时保留 `widget_type` 供运行时强制转换
+  - **输出绑定**：勾选节点并设置对外名称，输出按节点提取
+  - **模板文档**：添加/编辑/删除多份 Markdown 文档，保存到模板 JSON 的 `docs` 字段
+- **工作流变更后**：点击「重新生成 API Prompt」或编辑器里的「从工作流重新加载」，已有绑定按 `(api_key, widget)` 自动重匹配，失效项会标红提示
+- **自动随机**：控件名或对外名称为 `seed` 的输入默认自动随机（也可在模板 JSON 里给输入加 `"auto_random": true`），`get_template()` 不会把它暴露给 AI
+
+### 设置
+
+弹窗的「设置」页保存到插件目录的 `mcp_settings.json`（可用 `MCP_SETTINGS_FILE` 覆盖），修改后立即持久化：
+
+- **模板运行超时**：`run_template(wait=true)` / `get_template_result` 的默认等待超时
+- **最大同时运行数量**：限制 ComfyUI 队列中运行中 + 排队中的任务数，`-1` 表示不限制
+- **要求模板令牌 / 最大使用次数 / 有效时间**：要求执行前先调用 `get_template()` 获取令牌，令牌达到次数或时间任一限制即失效
+- **启用更新模板文档**：允许 `update_template_doc` 修改模板文档
+- **暴露模板编写指南工具**：控制 `get_template_authoring_guide` 是否出现在 MCP 工具列表中（默认开启）
+- **图片嵌入工作流**：把原始工作流与 API Prompt 写入生成图片的元数据
+- **维护 → 一键清除所有上传图片**：清空 ComfyUI `input/mcp_cache` 目录
+
+### 模板与数据格式
+
+- 模板以 `api_prompt` 的 `(api_key, widget)` 作为绑定锚点；`workflow` 仅作为不透明数据保存（用于图片元数据），不再解析 UI 工作流格式，也不会回写用户工作流文件
+- 模板文件位于 `templates/<模板名>.json`，`schema_version` 为 `2`，字段包括 `title`、`description`、`disabled`、`docs`、`api_prompt`、`inputs`、`outputs`、`workflow`
+- 导出模板压缩包可调用 `GET <ComfyUI 地址>/mcp-server/api/templates/export`，压缩包只包含模板文件：
 
 ```text
 mcp-templates.zip

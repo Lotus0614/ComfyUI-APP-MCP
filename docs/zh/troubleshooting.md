@@ -25,8 +25,9 @@ MCP 调用会在 ComfyUI 控制台打印，以 `[MCP]` 为前缀：
 
 1. 工作流是否通过 ComfyUI 的 **Save** 保存到服务器。
 2. 是否只是使用了 **Export**。Export 只导出到本地，不一定进入服务器工作流列表。
-3. 工作流是否已经在 **Settings → MCP Server → Templates** 中创建为模板。
+3. 模板是否已在管理弹窗中创建：点击顶部工具栏插件图标 → **模板** → **+ 从工作流新建**。
 4. 模板是否被禁用。禁用模板不会出现在 `list_templates()` 中。
+5. 如果旧版本升级后旧模板没有自动迁移，检查 ComfyUI 启动日志中是否有 `[Migration]` 相关报错。
 
 ## 创建模板时找不到工作流
 
@@ -42,23 +43,26 @@ COMFYUI_URL=http://<ComfyUI 主机>:<端口>
 
 ## 输出为空
 
-检查 App Builder 中是否标记了输出节点。模板会优先读取工作流中的 `linearData.outputs`。
+检查模板编辑器的 **输出绑定** 是否勾选了输出节点。输出按节点的 `api_key` 从 ComfyUI 执行结果中提取，节点上需要有保存图片/音频/文本等输出。
 
-如果修改了输出配置，对同名模板点击 **Refresh** 重新提取。
+如果修改了输出节点或工作流，打开模板点击 **重新生成 API Prompt**（或 **从工作流重新加载**）并重新绑定输出节点。
 
 ## 随机 seed 不工作
 
-把需要自动随机刷新的输入命名为 `seed`。运行时会自动填入随机 seed，`get_template()` 不会把该参数暴露给 AI，AI 也不需要传 `seed`。
+把对应控件的名称或对外输入名设为 `seed`。运行时会自动填入随机 seed，`get_template()` 不会把该参数暴露给 AI，AI 也不需要传 `seed`。
+
+也可以在模板 JSON 的对应输入里加 `"auto_random": true`。除 `seed` 外，其他输入默认不会随机。
 
 ## 参数映射错误
 
-如果 ComfyUI 报 `value_not_in_list`，通常是 widget 值映射错位。
+如果 ComfyUI 报 `value_not_in_list`，通常是绑定失效或节点的可用选项发生了变化。
 
 可尝试：
 
-1. 重启 ComfyUI，让插件重新加载节点定义。
-2. 在模板面板对该模板点击 **Refresh**。
-3. 让 AI 重新调用 `get_template()` 获取最新参数。
+1. 打开模板编辑器，点击 **从工作流重新加载**（或列表里的 **重新生成 API Prompt**），检查失效绑定。
+2. 如果工作流节点或控件被改名/删除，移除失效绑定或重新勾选对应控件后保存。
+3. 重启 ComfyUI，让插件重新加载节点定义。
+4. 让 AI 重新调用 `get_template()` 获取最新参数。
 
 ## 远程访问返回 421
 
@@ -104,4 +108,4 @@ COMFYUI_URL=http://<ComfyUI 主机>:<端口>
 get_template_result(name, run_id, wait=true)
 ```
 
-默认等待时间可在 **Settings → MCP Server → Execution → Run Template Timeout** 中调整。
+默认等待时间可在管理弹窗的 **设置 → 运行设置 → 模板运行超时** 中调整。

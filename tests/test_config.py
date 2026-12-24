@@ -131,5 +131,35 @@ class TemplateTokenConfigTests(unittest.TestCase):
             self.assertEqual(config.get_template_token_ttl_hours(), 1.5)
 
 
+class SettingsPersistenceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self._path = Path(self._tmp.name) / "mcp.config.json"
+
+    def tearDown(self) -> None:
+        config.configure(None)
+        self._tmp.cleanup()
+
+    def test_persist_and_reload_runtime_settings(self) -> None:
+        with patch.dict(os.environ, {}, clear=True):
+            config.configure(self._path)
+            config.set_template_token_enabled(True)
+            config.set_template_token_max_uses(7)
+            config.set_template_token_ttl_hours(3.5)
+            config.set_max_concurrency(4)
+            config.persist_runtime_settings()
+
+            config.configure(self._path)
+            self.assertTrue(config.get_template_token_enabled())
+            self.assertEqual(config.get_template_token_max_uses(), 7)
+            self.assertEqual(config.get_template_token_ttl_hours(), 3.5)
+            self.assertEqual(config.get_max_concurrency(), 4)
+
+            config.set_template_token_enabled(False)
+            config.persist_runtime_settings()
+            config.configure(self._path)
+            self.assertFalse(config.get_template_token_enabled())
+
+
 if __name__ == "__main__":
     unittest.main()

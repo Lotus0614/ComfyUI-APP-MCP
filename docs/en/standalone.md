@@ -29,6 +29,8 @@ Use the standalone configuration below only when MCP and ComfyUI need to run as 
 | `COMFYUI_PUBLIC_URL` | Same as `COMFYUI_URL` | Public media URL when media proxy is disabled |
 | `MCP_CONFIG` | Empty | JSON config path for standalone mode |
 | `MCP_TEMPLATE_DIR` | `./templates` | Template JSON directory |
+| `MCP_SETTINGS_FILE` | `mcp_settings.json` in plugin dir | Persisted runtime settings file path |
+| `MCP_TEMPLATE_AUTHORING_GUIDE_ENABLED` | `true` | Whether to expose `get_template_authoring_guide` to MCP clients |
 | `MCP_HOST` | `0.0.0.0` | MCP listen host |
 | `MCP_PORT` | `8189` | MCP listen port |
 | `MCP_MEDIA_PROXY` | `true` | Whether media links go through MCP `/view` proxy |
@@ -132,6 +134,12 @@ Add the JSON above to `.cursor/mcp.json`.
 
 ## Template Migration
 
-In the ComfyUI frontend, use **Settings → MCP Server → Templates → Export Templates** to export `mcp-templates.zip`.
+On the ComfyUI side, export templates through the plugin HTTP endpoint:
 
-For standalone deployment, extract `templates/` on the MCP machine and point `templates.dir` in `mcp.config.json` to that directory.
+```text
+GET http://<comfyui-host>:<port>/mcp-server/api/templates/export
+```
+
+The returned `mcp-templates.zip` contains only `templates/*.json`. You can also copy the plugin's `templates/` folder from the ComfyUI machine directly.
+
+For standalone deployment, place `templates/` on the MCP machine and point `templates.dir` in `mcp.config.json` to it. The standalone server also migrates legacy templates (no `schema_version`) to schema v2 on startup and supports the plugin settings file; legacy templates keep working without re-binding.

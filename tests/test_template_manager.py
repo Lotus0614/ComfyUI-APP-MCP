@@ -441,386 +441,137 @@ class TemplateTokenIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(kwargs["enforce_template_token"])
 
 
-class AppModeInputFormatTests(unittest.TestCase):
-    @staticmethod
-    def _new_format_workflow() -> dict:
-        subgraph_id = "subgraph-uuid"
-        return {
-            "nodes": [
-                {
-                    "id": 5,
-                    "type": "KSamplerAdvanced",
-                    "inputs": [
-                        {
-                            "name": "steps",
-                            "type": "INT",
-                            "widget": {"name": "steps"},
-                            "link": None,
-                        }
-                    ],
-                    "widgets_values": [20, 8.0],
-                },
-                {
-                    "id": 6,
-                    "type": "EmptyLatentImage",
-                    "inputs": [
-                        {
-                            "name": "width",
-                            "type": "INT",
-                            "widget": {"name": "width"},
-                            "link": None,
-                        },
-                        {
-                            "name": "height",
-                            "type": "INT",
-                            "widget": {"name": "height"},
-                            "link": None,
-                        },
-                    ],
-                    "widgets_values": [1024, 1024],
-                },
-                {
-                    "id": 11,
-                    "type": subgraph_id,
-                    "inputs": [
-                        {"name": "clip", "type": "CLIP", "link": 11},
-                        {
-                            "name": "text",
-                            "label": "stale_prompt_label",
-                            "type": "STRING",
-                            "widget": {"name": "text"},
-                            "link": None,
-                        },
-                        {
-                            "name": "text_1",
-                            "label": "stale_negative_label",
-                            "type": "STRING",
-                            "widget": {"name": "text_1"},
-                            "link": None,
-                        },
-                    ],
-                    "widgets_values": ["", ""],
-                },
-            ],
-            "definitions": {
-                "subgraphs": [
-                    {
-                        "id": subgraph_id,
-                        "inputs": [
-                            {"name": "clip", "type": "CLIP", "linkIds": [1, 2]},
-                            {
-                                "name": "text",
-                                "label": "negative_prompt",
-                                "type": "STRING",
-                                "linkIds": [14],
-                            },
-                            {
-                                "name": "text_1",
-                                "label": "prompt",
-                                "type": "STRING",
-                                "linkIds": [15],
-                            },
-                        ],
-                        "nodes": [
-                            {
-                                "id": 2,
-                                "type": "CLIPTextEncode",
-                                "inputs": [
-                                    {"name": "clip", "type": "CLIP", "link": 1},
-                                    {
-                                        "name": "text",
-                                        "label": "prompt",
-                                        "type": "STRING",
-                                        "widget": {"name": "text"},
-                                        "link": 15,
-                                    },
-                                ],
-                                "widgets_values": [""],
-                            },
-                            {
-                                "id": 3,
-                                "type": "CLIPTextEncode",
-                                "inputs": [
-                                    {"name": "clip", "type": "CLIP", "link": 2},
-                                    {
-                                        "name": "text",
-                                        "label": "negative_prompt",
-                                        "type": "STRING",
-                                        "widget": {"name": "text"},
-                                        "link": 14,
-                                    },
-                                ],
-                                "widgets_values": [""],
-                            },
-                        ],
-                        "links": [
-                            {
-                                "id": 14,
-                                "origin_id": -10,
-                                "origin_slot": 1,
-                                "target_id": 3,
-                                "target_slot": 1,
-                                "type": "STRING",
-                            },
-                            {
-                                "id": 15,
-                                "origin_id": -10,
-                                "origin_slot": 2,
-                                "target_id": 2,
-                                "target_slot": 1,
-                                "type": "STRING",
-                            },
-                        ],
-                    }
-                ]
+class BindingCatalogTests(unittest.TestCase):
+    def test_catalog_flattens_api_prompt_and_skips_links(self) -> None:
+        api_prompt = {
+            "5": {
+                "class_type": "KSamplerAdvanced",
+                "_meta": {"title": "Sampler"},
+                "inputs": {"steps": 24, "cfg": 7.5, "model": ["4", 0]},
             },
-            "extra": {
-                "linearData": {
-                    "inputs": [
-                        ["opaque-uuid:6:width", "width"],
-                        ["opaque-uuid:6:height", "height"],
-                        ["opaque-uuid:5:steps", "steps"],
-                        ["opaque-uuid:5:cfg", "cfg"],
-                        ["opaque-uuid:11:text_1", "text_1"],
-                        ["opaque-uuid:11:text", "text"],
-                    ]
-                }
+            "11:2": {
+                "class_type": "CLIPTextEncode",
+                "_meta": {"title": "Prompt"},
+                "inputs": {"text": "a lighthouse", "clip": ["4", 1]},
             },
         }
-
-    @staticmethod
-    def _node_defs() -> dict:
-        return {
+        node_defs = {
             "KSamplerAdvanced": {
                 "input": {
                     "required": {
-                        "steps": ["INT", {"default": 20}],
+                        "model": ["MODEL"],
+                        "steps": ["INT", {"default": 20, "min": 1, "max": 100}],
                         "cfg": ["FLOAT", {"default": 8.0}],
                     }
-                }
-            },
-            "EmptyLatentImage": {
-                "input": {
-                    "required": {
-                        "width": ["INT", {"default": 1024}],
-                        "height": ["INT", {"default": 1024}],
-                    }
-                }
+                },
+                "output": ["LATENT"],
+                "output_name": ["LATENT"],
             },
             "CLIPTextEncode": {
                 "input": {
                     "required": {
+                        "text": ["STRING", {"default": "", "multiline": True}],
                         "clip": ["CLIP"],
-                        "text": ["STRING", {"default": ""}],
                     }
-                }
+                },
+                "output": ["CONDITIONING"],
+                "output_name": ["CONDITIONING"],
             },
         }
 
-    def test_parses_old_and_new_linear_input_ids(self) -> None:
-        self.assertEqual(
-            tm._parse_linear_input_entry(["10", "width"]),
-            ([10], "width", False),
-        )
-        self.assertEqual(
-            tm._parse_linear_input_entry(["opaque-uuid:11:text", "text"]),
-            ([11], "text", True),
-        )
-        self.assertIsNone(tm._parse_linear_input_entry(["bad", "text"]))
+        nodes = tm.build_binding_catalog(api_prompt, node_defs)
+        by_key = {node["api_key"]: node for node in nodes}
 
-    def test_extracts_new_top_level_and_subgraph_inputs(self) -> None:
-        inputs = tm._extract_inputs(self._new_format_workflow(), self._node_defs())
+        self.assertEqual(set(by_key), {"5", "11:2"})
+        sampler = by_key["5"]
+        self.assertEqual(sampler["title"], "Sampler")
+        self.assertEqual([w["name"] for w in sampler["widgets"]], ["steps", "cfg"])
+        steps = sampler["widgets"][0]
+        self.assertEqual(steps["default"], 24)
+        self.assertEqual(steps["min"], 1)
+        self.assertEqual(steps["max"], 100)
+        self.assertEqual(sampler["outputs"], [{"index": 0, "name": "LATENT", "type": "LATENT"}])
 
-        self.assertEqual(
-            set(inputs),
-            {"width", "height", "steps", "cfg", "prompt", "negative_prompt"},
+        prompt_node = by_key["11:2"]
+        self.assertTrue(prompt_node["is_subgraph"])
+        self.assertEqual(prompt_node["widgets"][0]["name"], "text")
+        self.assertEqual(prompt_node["widgets"][0]["default"], "a lighthouse")
+
+
+class TemplateStorageTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self._dir = Path(self._tmp.name)
+        self._patcher = patch.object(tm.config, "get_template_dir", return_value=self._dir)
+        self._patcher.start()
+        self._client = SimpleNamespace(save_workflow=AsyncMock())
+        self._client_patcher = patch.object(tm, "_comfyui_client", return_value=self._client)
+        self._client_patcher.start()
+
+    def tearDown(self) -> None:
+        self._client_patcher.stop()
+        self._patcher.stop()
+        self._tmp.cleanup()
+
+    async def test_save_and_docs_crud(self) -> None:
+        api_prompt = {"6": {"class_type": "EmptyLatentImage", "inputs": {"width": 1024}}}
+        saved = await tm.save_template(
+            "demo",
+            api_prompt=api_prompt,
+            title="Demo",
+            description="Desc",
+            docs={"usage": "first"},
+            inputs={
+                "width": {
+                    "api_key": "6",
+                    "widget": "width",
+                    "type": "INT",
+                    "default": 1024,
+                }
+            },
+            outputs={
+                "image": {
+                    "api_key": "6",
+                    "type": "image",
+                    "comfy_type": "IMAGE",
+                    "title": "image",
+                }
+            },
         )
-        self.assertEqual(inputs["cfg"]["api_key"], "5")
-        self.assertEqual(inputs["cfg"]["type"], "FLOAT")
-        self.assertEqual(inputs["prompt"]["api_key"], "11:2")
-        self.assertEqual(inputs["prompt"]["widget"], "text")
-        self.assertEqual(inputs["negative_prompt"]["api_key"], "11:3")
+        self.assertEqual(saved["schema_version"], 2)
+        self.assertEqual(tm.list_template_docs(saved), ["usage"])
+        self.assertEqual(tm.read_template_doc("demo", "usage")["content"], "first")
 
-    def test_new_format_values_reach_api_prompt_and_ui_workflow(self) -> None:
-        workflow = self._new_format_workflow()
-        node_defs = self._node_defs()
-        inputs = tm._extract_inputs(workflow, node_defs)
-        params = {
-            "width": 768,
-            "cfg": 6.5,
-            "prompt": "a lighthouse",
-            "negative_prompt": "fog",
+        appended = await tm.update_template_doc("demo", "usage", "second", mode="append")
+        self.assertEqual(appended["content"], "first\nsecond")
+        updated = tm.get_template("demo")
+        self.assertEqual(updated["docs"]["usage"], "first\nsecond")
+        self.assertNotIn("workflow", updated)
+        self._client.save_workflow.assert_not_awaited()
+
+    async def test_save_requires_api_prompt(self) -> None:
+        with self.assertRaises(ValueError):
+            await tm.save_template("bad", api_prompt={})
+
+    async def test_update_validates_inputs(self) -> None:
+        await tm.save_template("demo", api_prompt={"1": {"class_type": "X", "inputs": {}}})
+        with self.assertRaises(ValueError):
+            tm.update_template("demo", {"inputs": {"bad": {"widget": "x"}}})
+
+    def test_auto_random_flag_hides_seed_from_public_schema(self) -> None:
+        template = {
+            "name": "demo",
+            "title": "",
+            "description": "",
+            "inputs": {
+                "width": {"api_key": "1", "widget": "width", "type": "INT"},
+                "noise": {"api_key": "1", "widget": "noise", "type": "INT", "auto_random": True},
+                "seed": {"api_key": "1", "widget": "seed", "type": "INT"},
+            },
+            "outputs": {},
         }
-        api_prompt = {
-            "5": {"inputs": {"steps": 20, "cfg": 8.0}},
-            "6": {"inputs": {"width": 1024, "height": 1024}},
-            "11:2": {"inputs": {"text": ""}},
-            "11:3": {"inputs": {"text": ""}},
-        }
-
-        injected_prompt = tm._inject_widget_values(api_prompt, inputs, params)
-        self.assertEqual(injected_prompt["6"]["inputs"]["width"], 768)
-        self.assertEqual(injected_prompt["5"]["inputs"]["cfg"], 6.5)
-        self.assertEqual(injected_prompt["11:2"]["inputs"]["text"], "a lighthouse")
-        self.assertEqual(injected_prompt["11:3"]["inputs"]["text"], "fog")
-
-        injected_workflow = tm._inject_widget_values_into_workflow(
-            workflow, inputs, params, node_defs
-        )
-        self.assertEqual(
-            tm._find_node_by_api_key(injected_workflow, "6")["widgets_values"][0],
-            768,
-        )
-        self.assertEqual(
-            tm._find_node_by_api_key(injected_workflow, "5")["widgets_values"][1],
-            6.5,
-        )
-        self.assertEqual(
-            tm._find_node_by_api_key(injected_workflow, "11:2")["widgets_values"][0],
-            "a lighthouse",
-        )
-        self.assertEqual(
-            tm._find_node_by_api_key(injected_workflow, "11:3")["widgets_values"][0],
-            "fog",
-        )
-
-    def test_named_widget_values_are_read_and_written(self) -> None:
-        """ComfyUI 1.61+ restores from widgets_values_named.
-
-        Injection must update the named copy too, otherwise reopened workflows
-        show the template's stale default values.
-        """
-        workflow = self._new_format_workflow()
-        node_defs = self._node_defs()
-        subgraph = workflow["definitions"]["subgraphs"][0]
-        instance = workflow["nodes"][2]
-        instance["widgets_values_named"] = {
-            "text": "negative-old",
-            "text_1": "prompt-old",
-        }
-        for node in subgraph["nodes"]:
-            node["widgets_values_named"] = {"text": f"internal-{node['id']}-old"}
-        workflow["nodes"][0]["widgets_values_named"] = {
-            "steps": 20,
-            "cfg": 8.0,
-        }
-        workflow["nodes"][1]["widgets_values_named"] = {
-            "width": 1024,
-            "height": 1024,
-        }
-
-        inputs = tm._extract_inputs(workflow, node_defs)
-        self.assertEqual(inputs["prompt"]["default"], "prompt-old")
-        self.assertEqual(inputs["negative_prompt"]["default"], "negative-old")
-        self.assertEqual(inputs["width"]["default"], 1024)
-
-        params = {
-            "width": 768,
-            "cfg": 6.5,
-            "prompt": "a lighthouse",
-            "negative_prompt": "fog",
-        }
-        injected = tm._inject_widget_values_into_workflow(
-            workflow, inputs, params, node_defs
-        )
-
-        injected_instance = tm._find_node_by_api_key(injected, "11")
-        self.assertEqual(injected_instance["widgets_values"], ["fog", "a lighthouse"])
-        self.assertEqual(
-            injected_instance["widgets_values_named"],
-            {"text": "fog", "text_1": "a lighthouse"},
-        )
-
-        prompt_node = tm._find_node_by_api_key(injected, "11:2")
-        negative_node = tm._find_node_by_api_key(injected, "11:3")
-        self.assertEqual(prompt_node["widgets_values"], ["a lighthouse"])
-        self.assertEqual(prompt_node["widgets_values_named"], {"text": "a lighthouse"})
-        self.assertEqual(negative_node["widgets_values"], ["fog"])
-        self.assertEqual(negative_node["widgets_values_named"], {"text": "fog"})
-
-        width_node = tm._find_node_by_api_key(injected, "6")
-        cfg_node = tm._find_node_by_api_key(injected, "5")
-        self.assertEqual(
-            width_node["widgets_values_named"],
-            {"width": 768, "height": 1024},
-        )
-        self.assertEqual(
-            cfg_node["widgets_values_named"],
-            {"steps": 20, "cfg": 6.5},
-        )
-
-    def test_named_default_is_preferred_over_positional(self) -> None:
-        workflow = self._new_format_workflow()
-        node = workflow["nodes"][1]
-        node["widgets_values"] = [640, 480]
-        node["widgets_values_named"] = {"width": 800, "height": 600}
-
-        self.assertEqual(
-            tm._read_widget_default(node, "width", self._node_defs()),
-            800,
-        )
-        inputs = tm._extract_inputs(workflow, self._node_defs())
-        self.assertEqual(inputs["width"]["default"], 800)
-        self.assertEqual(inputs["height"]["default"], 600)
-
-    def test_legacy_internal_node_id_still_resolves(self) -> None:
-        workflow = self._new_format_workflow()
-        workflow["extra"]["linearData"]["inputs"] = [["2", "text"]]
-
-        inputs = tm._extract_inputs(workflow, self._node_defs())
-
-        self.assertEqual(inputs["stale_prompt_label"]["node_id"], 2)
-        self.assertEqual(inputs["stale_prompt_label"]["api_key"], "11:2")
-
-    def test_subgraph_default_prefers_instance_copy(self) -> None:
-        """Canvas edits land on the instance node; the internal copy can lag.
-
-        Refresh must extract the instance copy so user-entered values survive.
-        """
-        workflow = self._new_format_workflow()
-        subgraph = workflow["definitions"]["subgraphs"][0]
-        instance = workflow["nodes"][2]
-        instance["widgets_values"] = ["negative-instance", "prompt-instance"]
-        for node in subgraph["nodes"]:
-            if node["id"] == 2:
-                node["widgets_values"] = ["prompt-internal"]
-            elif node["id"] == 3:
-                node["widgets_values"] = ["negative-internal"]
-
-        inputs = tm._extract_inputs(workflow, self._node_defs())
-
-        self.assertEqual(inputs["prompt"]["default"], "prompt-instance")
-        self.assertEqual(inputs["negative_prompt"]["default"], "negative-instance")
-        self.assertEqual(inputs["prompt"]["workflow_key"], "11")
-        self.assertEqual(inputs["prompt"]["workflow_widget"], "text_1")
-
-    def test_subgraph_default_falls_back_to_internal_node(self) -> None:
-        """When the instance copy is unreadable, the internal node still works."""
-        workflow = self._new_format_workflow()
-        subgraph = workflow["definitions"]["subgraphs"][0]
-        instance = workflow["nodes"][2]
-        instance["widgets_values"] = []
-        for node in subgraph["nodes"]:
-            if node["id"] == 2:
-                node["widgets_values"] = ["prompt-internal"]
-            elif node["id"] == 3:
-                node["widgets_values"] = ["negative-internal"]
-
-        inputs = tm._extract_inputs(workflow, self._node_defs())
-
-        self.assertEqual(inputs["prompt"]["default"], "prompt-internal")
-        self.assertEqual(inputs["negative_prompt"]["default"], "negative-internal")
-
-    def test_top_level_default_still_reads_from_own_node(self) -> None:
-        """Non-subgraph locators (top-level nodes) keep reading their own copy."""
-        workflow = self._new_format_workflow()
-        workflow["nodes"][1]["widgets_values"] = [640, 480]
-
-        inputs = tm._extract_inputs(workflow, self._node_defs())
-
-        self.assertEqual(inputs["width"]["default"], 640)
-        self.assertEqual(inputs["height"]["default"], 480)
-        self.assertNotIn("workflow_key", inputs["width"])
+        schema = tm.build_public_template_schema(template)
+        self.assertEqual(list(schema["inputs"]), ["width"])
 
 
 if __name__ == "__main__":

@@ -29,6 +29,8 @@ python main.py --listen
 | `COMFYUI_PUBLIC_URL` | 同 `COMFYUI_URL` | 关闭媒体代理时返回媒体链接使用 |
 | `MCP_CONFIG` | 空 | 独立运行模式的 JSON 配置文件路径 |
 | `MCP_TEMPLATE_DIR` | `./templates` | 模板 JSON 目录 |
+| `MCP_SETTINGS_FILE` | 插件目录下 `mcp_settings.json` | 运行设置持久化文件路径 |
+| `MCP_TEMPLATE_AUTHORING_GUIDE_ENABLED` | `true` | 是否向 MCP 客户端暴露 `get_template_authoring_guide` 工具 |
 | `MCP_HOST` | `0.0.0.0` | MCP 服务监听地址 |
 | `MCP_PORT` | `8189` | MCP 服务端口 |
 | `MCP_MEDIA_PROXY` | `true` | 媒体链接是否通过 MCP `/view` 代理 |
@@ -132,6 +134,12 @@ http://127.0.0.1:8189/mcp
 
 ## 模板迁移
 
-在 ComfyUI 前端 **Settings → MCP Server → Templates → Export Templates** 导出 `mcp-templates.zip`。
+从 ComfyUI 侧导出模板可使用插件 HTTP 接口：
 
-独立部署时，把压缩包中的 `templates/` 解压到 MCP 机器，并在 `mcp.config.json` 的 `templates.dir` 指向该目录。
+```text
+GET http://<ComfyUI 主机>:<端口>/mcp-server/api/templates/export
+```
+
+返回的 `mcp-templates.zip` 只包含 `templates/*.json`。也可以直接复制 ComfyUI 机器上插件目录的 `templates/` 文件夹。
+
+独立部署时，把 `templates/` 放到 MCP 机器，并在 `mcp.config.json` 的 `templates.dir` 指向该目录。独立服务启动时同样会自动把旧版模板（无 `schema_version`）迁移到 schema v2，并支持读取插件设置文件；旧模板无需重新绑定即可继续运行。

@@ -1,65 +1,63 @@
 import { app } from '../../../scripts/app.js';
-
+import { html, render } from './lib/preact.js';
 import { t } from './core/i18n.js';
-import { RUNTIME_SETTINGS } from './core/constants.js';
-import { syncRuntimeSetting } from './core/runtimeSettings.js';
-import { createTemplateSetting, createUploadCacheSetting } from './ui/settingsControls.js';
+import Panel from './ui/Panel.js';
+
+const STYLE_URL = new URL('./style.css', import.meta.url).href;
+let stylePromise = null;
+let host = null;
+
+function loadStyle() {
+    if (!stylePromise) {
+        stylePromise = fetch(STYLE_URL)
+            .then((res) => {
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                return res.text();
+            })
+            .then((css) => {
+                if (document.getElementById('mcp-panel-style')) return;
+                const el = document.createElement('style');
+                el.id = 'mcp-panel-style';
+                el.textContent = css;
+                document.head.appendChild(el);
+            })
+            .catch((err) => {
+                console.warn('[MCP] Failed to load panel styles:', err);
+            });
+    }
+    return stylePromise;
+}
+
+function closePanel() {
+    if (!host) return;
+    render(null, host);
+    host.remove();
+    host = null;
+}
+
+async function openPanel() {
+    if (host) return;
+    await loadStyle();
+    host = document.createElement('div');
+    host.id = 'mcp-panel-host';
+    document.body.appendChild(host);
+    render(html`<${Panel} onClose=${closePanel} />`, host);
+}
 
 app.registerExtension({
     name: 'ComfyUI.MCPServer',
-    settings: [
-        // Custom widget settings
-        {
-            id: 'MCPServer.templates.manager',
-            name: t('templatesSetting'),
-            tooltip: t('templatesTooltip'),
-            type: () => createTemplateSetting(),
-        },
-        {
-            id: 'MCPServer.uploads.clearCache',
-            name: t('clearUploadCacheSetting'),
-            tooltip: t('uploadCacheTooltip'),
-            type: () => createUploadCacheSetting(),
-        },
-        // Runtime settings (auto-synced to backend via onChange)
-        ...RUNTIME_SETTINGS.map((s) => ({
-            id: s.id,
-            name: t(s.i18nName),
-            type: s.type,
-            defaultValue: s.defaultValue,
-            ...(s.attrs && { attrs: s.attrs }),
-            ...(s.i18nTooltip && { tooltip: t(s.i18nTooltip) }),
-            onChange: (newVal) => {
-                const value = s.validate ? s.validate(newVal) : newVal;
-                if (value === null) return;
-                syncRuntimeSetting(s.apiKey, value).catch((e) =>
-                    console.error(`[MCP] Failed to sync ${s.apiKey}:`, e)
-                );
+    get actionBarButtons() {
+        return [
+            {
+                icon: 'mcp-toolbar-icon',
+                tooltip: t('toolbarTooltip'),
+                onClick: () => {
+                    void openPanel();
+                },
             },
-        })),
-    ],
+        ];
+    },
     async setup() {
-        // Push stored setting values to the backend once at startup.
-        // onChange alone only fires on user edits, so after a ComfyUI restart
-        // the backend would otherwise fall back to its defaults until the
-        // user touched each setting again.
-        for (const s of RUNTIME_SETTINGS) {
-            try {
-                let value;
-                try {
-                    value = app.ui?.settings?.getSettingValue?.(s.id);
-                } catch {
-                    /* older frontend without getSettingValue */
-                }
-                if (value === undefined || value === null) {
-                    value = s.defaultValue;
-                }
-                const validated = s.validate ? s.validate(value) : value;
-                if (validated === null) continue;
-                await syncRuntimeSetting(s.apiKey, validated);
-            } catch (e) {
-                console.warn(`[MCP] Initial sync failed for ${s.apiKey}:`, e);
-            }
-        }
+        void loadStyle();
     },
 });

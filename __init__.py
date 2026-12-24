@@ -20,7 +20,7 @@ from comfy_api.latest import ComfyExtension, io
 
 from .server import create_mcp_server
 from . import routes  # noqa: F401 — register aiohttp routes on import
-from . import config
+from . import config, migration
 from .media_proxy import MediaProxyMiddleware, PublicURLMiddleware
 
 logger = logging.getLogger(__name__)
@@ -94,6 +94,7 @@ class MCPExtension(ComfyExtension):
 async def comfy_entrypoint() -> MCPExtension:
     """ComfyUI V3 entry point — starts the MCP background server."""
     global _mcp_task
+    migration.run_startup_migration()
     comfyui_api_url = _configure_comfyui_api_url()
     if _mcp_task is None or _mcp_task.done():
         _mcp_task = asyncio.create_task(_run_mcp_background())

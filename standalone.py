@@ -13,11 +13,12 @@ if _pkg_dir not in sys.path:
     sys.path.insert(0, _pkg_dir)
 
 try:
-    from . import config
+    from . import config, migration
     from .media_proxy import MediaProxyMiddleware, PublicURLMiddleware
     from .server import create_mcp_server
 except ImportError:
     import config
+    import migration
     from media_proxy import MediaProxyMiddleware, PublicURLMiddleware
     from server import create_mcp_server
 
@@ -36,6 +37,7 @@ def main() -> None:
         config.configure(args.config)
 
     logging.basicConfig(level=logging.INFO)
+    migration.run_startup_migration()
 
     import uvicorn
 

@@ -19,6 +19,8 @@ This page describes MCP tool parameters, return formats, and recommended usage.
 | `list_templates()` | List available templates with names and titles only |
 | `get_template(name)` | Read template inputs, outputs, description, and doc titles |
 | `read_template_doc(name, title)` | Read a specific template doc section |
+| `update_template_doc(name, title, content, mode)` | Replace or append a doc section (requires the settings toggle) |
+| `get_template_authoring_guide()` | Return a plain-text authoring guide (schema, creation/editing steps, resolved paths); controlled by a settings toggle |
 | `run_template(name, params, wait)` | Run one template |
 | `run_templates(pipeline, timeout_per_step)` | Run multiple tasks sequentially, connected via inline refs |
 | `upload_image(source)` | Upload a new image provided by the user |
@@ -47,11 +49,11 @@ Reads template details before execution.
 Returned fields:
 
 - `name`: template name
-- `title`: title from the workflow `title` Markdown Note
-- `description`: description from the `description` Markdown Note
-- `inputs`: public parameters with type, default value, and constraints
+- `title`: template title (prefilled from a `title` Markdown Note when creating from a workflow, then stored in the template JSON)
+- `description`: template description (prefilled from a `description` Markdown Note when creating)
+- `inputs`: public parameters with basic types (`string`/`number`/`boolean`/`object`/`array`), default values, and constraints
 - `outputs`: stable output names and types without ComfyUI node IDs
-- `docs`: doc titles readable through `read_template_doc()`
+- `docs`: list of template doc titles readable through `read_template_doc()`
 - `template_token_required`: whether execution currently requires a token
 - `template_token`: execution token issued when token protection is enabled
 - `template_token_expires_at`, `template_token_max_uses`: token expiry and maximum uses
@@ -71,7 +73,7 @@ Parameters:
 - `name`: template name
 - `title`: doc title, such as `usage`, `examples`, or `tips`
 
-Use Markdown Notes for detailed prompt rules, examples, and caveats. Mention the doc title in `description` when the AI should read it on demand.
+Keep detailed prompt rules, examples, and caveats in the template's **Template Docs** (`docs`): maintain them in the management panel's template editor, or let the AI call `update_template_doc()` (requires "Enable Update Template Doc"). Mention the doc title in `description` when the AI should read it on demand.
 
 ## `run_template(name, params, wait=true, template_token=null)`
 
@@ -88,7 +90,7 @@ A token expires when either its successfully queued execution limit or lifetime 
 
 This token prevents agents from reusing stale template context after compaction. It is not an authentication or access-control mechanism.
 
-For `wait=true`, the default timeout is controlled by **Settings → MCP Server → Execution → Run Template Timeout** and defaults to `120` seconds.
+For `wait=true`, the default timeout is controlled by the management panel's **Settings → Runtime settings → Run Template Timeout** and defaults to `120` seconds.
 
 ### Completed Result
 
@@ -312,17 +314,37 @@ Polls execution status or continues waiting for a result.
 
 ## ComfyUI Frontend Management
 
-In **Settings → MCP Server**:
+Click the plugin icon in ComfyUI's top toolbar to open the management panel. All template management and runtime settings live inside the panel.
 
-- **Execution → Run Template Timeout**: configure the default timeout for `run_template(wait=true)`
-- **Execution → Require Template Tokens**: require `get_template()` before execution to obtain a token
-- **Execution → Template Token Max Uses / Lifetime**: expire a token when either its queued-use count or lifetime is reached
-- **Templates**: view, refresh, enable, disable, and delete templates
-- **Auto Extract Templates**: scan workflows and create templates for workflows with a `title` Markdown Note
-- **Batch Refresh Templates**: re-extract inputs, outputs, title, and description from same-name workflows
-- **Export Templates**: export current template JSON files as `mcp-templates.zip`
+### Templates
 
-The exported archive contains only template files:
+- **Template List**: search, **+ New from Workflow**, **Edit**, **Regenerate API Prompt**, **Enable/Disable**, **Delete**
+- **New from Workflow**: pick a saved ComfyUI workflow -> the frontend converts it to an API prompt -> open the binding editor
+- **Template Editor**:
+  - **Basic Info**: template name (immutable after creation), title, description
+  - **Input Bindings**: search nodes by title/class/key on the left and tick widgets; edit public names and defaults on the right. Types are inferred as `string / number / boolean / object / array`, with `widget_type` kept for runtime coercion
+  - **Output Bindings**: tick nodes and set public names; outputs are extracted per node
+  - **Template Docs**: add/edit/delete Markdown doc sections stored in the template JSON `docs` field
+- **After a workflow changes**: click "Regenerate API Prompt" or "Reload from Workflow" in the editor; bindings are re-matched by `(api_key, widget)` and missing ones are flagged as invalid
+- **Auto random**: inputs whose widget or public name is `seed` are randomized by default (or set `"auto_random": true` in the template JSON); `get_template()` hides them from the AI
+
+### Settings
+
+The panel's Settings page persists to `mcp_settings.json` in the plugin directory (override with `MCP_SETTINGS_FILE`) immediately on save:
+
+- **Run Template Timeout**: default wait timeout for `run_template(wait=true)` / `get_template_result`
+- **Max Concurrent Runs**: cap running + pending tasks in the ComfyUI queue; `-1` means unlimited
+- **Require Template Tokens / Max Uses / Lifetime (Hours)**: require a token from `get_template()` before execution; the token expires on either limit
+- **Enable Update Template Doc**: allow `update_template_doc` to modify template docs
+- **Expose Template Authoring Guide Tool**: whether `get_template_authoring_guide` appears in the MCP tool list (on by default)
+- **Embed Workflow in Images**: embed the raw workflow and API prompt in generated image metadata
+- **Maintenance → Clear All Uploaded Images**: clears the ComfyUI `input/mcp_cache` directory
+
+### Template and Data Format
+
+- Templates anchor bindings on `(api_key, widget)` in `api_prompt`; `workflow` is stored opaquely for image metadata only, and UI workflow formats are no longer parsed or rewritten
+- Template files live in `templates/<name>.json` with `schema_version: 2` and fields `title`, `description`, `disabled`, `docs`, `api_prompt`, `inputs`, `outputs`, `workflow`
+- To export templates, call `GET <comfyui-url>/mcp-server/api/templates/export`. The archive contains only template files:
 
 ```text
 mcp-templates.zip

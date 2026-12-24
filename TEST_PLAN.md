@@ -49,7 +49,7 @@
 - [ ] `outputs` 是 dict，每个输出只有 `type`
 - [ ] 整个结果不包含 `node_id`、`api_key`、`widget`、`comfy_type`
 - [ ] 输出名称不包含自动附加的节点 ID
-- [ ] `docs` 是数组，包含所有可通过 `read_template_doc(name, title)` 读取的 MarkdownNote 标题
+- [ ] `docs` 是数组，包含模板 JSON 中 `docs` 字段的所有章节标题（旧模板由启动迁移从非 title/description 的 MarkdownNote 导入）
 - [ ] description 不为空
 
 ### 1.3 get_template — 不存在的模板
@@ -530,6 +530,38 @@
 - [ ] `run_templates` 一次执行两个互不引用的独立任务成功
 - [ ] `run_templates` 两步流水线成功
 - [ ] 流水线使用 `step://` 引用，每一步都返回完整输出
+
+---
+
+## 九、模板管理与迁移（v2）
+
+### 9.1 顶部弹窗与模板编辑
+
+- [ ] 顶部工具栏出现插件图标按钮，点击打开管理弹窗（不占用 ComfyUI Settings）
+- [ ] 模板列表显示 name 为主标题、title 为副标题、输入/输出数量；搜索、启用/禁用、删除正常
+- [ ] 从工作流新建：选择工作流后能列出节点/控件，勾选后保存生成 `schema_version: 2` 模板文件
+- [ ] 输入类型自动推断为基础类型，编辑器不提供手选类型；仅 `seed` 输入自动随机
+- [ ] 新建时自动预填工作流中的 `title`/`description`/其它命名 MarkdownNote 文档
+- [ ] 编辑已有模板不会覆盖已有标题/描述/文档；重新生成 API Prompt 后失效绑定标红
+- [ ] 模板文档可在编辑器中增删改，保存后写入模板 JSON 的 `docs` 字段（不改写 ComfyUI 工作流文件）
+
+### 9.2 设置持久化
+
+- [ ] 弹窗设置页可加载/保存所有运行设置，保存后生成/更新 `mcp_settings.json`
+- [ ] 重启 ComfyUI 后设置值保持
+- [ ] 关闭「暴露模板编写指南工具」后 `tools/list` 不含 `get_template_authoring_guide`；重新开启后恢复
+
+### 9.3 模板编写指南
+
+- [ ] `get_template_authoring_guide()` 返回纯文本 Markdown，包含模板目录、设置文件、工作流目录、插件 API 地址等已解析路径
+- [ ] 返回内容包含模板 JSON schema 示例、从工作流创建步骤、修改模板步骤
+
+### 9.4 启动迁移
+
+- [ ] 旧模板（无 `schema_version`）启动后自动升级为 v2：输入/输出类型为基础类型且保留 `widget_type`，`seed` 带 `auto_random`，命名 MarkdownNote 文档导入 `docs`
+- [ ] 迁移后的旧模板无需重绑即可通过 `get_template` / `run_template` 正常执行
+- [ ] 再次启动不会重复改写已迁移模板（幂等）
+- [ ] `mcp_settings.json` 不存在时从 ComfyUI `user/default/comfy.settings.json` 导入旧 `MCPServer.*` 设置；已存在时不覆盖
 
 ---
 
